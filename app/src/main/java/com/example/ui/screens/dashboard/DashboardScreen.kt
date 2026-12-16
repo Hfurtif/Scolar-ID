@@ -1,0 +1,403 @@
+package com.example.ui.screens.dashboard
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Class
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.rememberAsyncImagePainter
+import com.example.data.model.CardTemplateType
+import com.example.data.model.CountryCatalog
+import com.example.data.model.DriveSyncUiState
+import com.example.ui.components.DriveSyncStatusBanner
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.KpiStatCard
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DashboardScreen(
+    viewModel: DashboardViewModel,
+    syncState: DriveSyncUiState,
+    onSyncClick: () -> Unit,
+    onAddStudentClick: (String?) -> Unit,
+    onOpenClassesTab: () -> Unit,
+    onOpenClassCards: (String) -> Unit
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val profile = state.profile
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "Tableau de bord",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                DriveSyncStatusBanner(
+                    syncState = syncState,
+                    onSyncClick = onSyncClick
+                )
+            }
+
+            // En-tête de l'établissement connecté
+            if (profile != null) {
+                item {
+                    val country = CountryCatalog.findByCode(profile.countryCode)
+                    val template = CardTemplateType.fromString(profile.cardTemplate)
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (!profile.logoPath.isNullOrBlank() && File(profile.logoPath).exists()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White,
+                                    modifier = Modifier.size(64.dp)
+                                ) {
+                                    Image(
+                                        painter = rememberAsyncImagePainter(File(profile.logoPath)),
+                                        contentDescription = "Logo de ${profile.name}",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${country.flagEmoji} ${country.nameFr} • Année ${profile.academicYear}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Modèle : ${template.displayName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Grille responsive de 4 KPIs
+            item {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isWide = maxWidth >= 600.dp
+                    val stats = state.stats
+                    if (isWide) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiStatCard(
+                                title = "Élèves enregistrés",
+                                value = stats.totalStudents.toString(),
+                                icon = Icons.Default.Group,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KpiStatCard(
+                                title = "Classes",
+                                value = stats.totalClasses.toString(),
+                                icon = Icons.Default.Class,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KpiStatCard(
+                                title = "Cartes complètes",
+                                value = stats.generatedCardsCount.toString(),
+                                icon = Icons.Default.CheckCircle,
+                                containerColor = StatusSuccessContainer,
+                                contentColor = StatusSuccess,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KpiStatCard(
+                                title = "Cartes incomplètes",
+                                value = stats.incompleteCardsCount.toString(),
+                                icon = Icons.Default.WarningAmber,
+                                containerColor = StatusWarningContainer,
+                                contentColor = StatusWarning,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                KpiStatCard(
+                                    title = "Élèves enregistrés",
+                                    value = stats.totalStudents.toString(),
+                                    icon = Icons.Default.Group,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KpiStatCard(
+                                    title = "Classes",
+                                    value = stats.totalClasses.toString(),
+                                    icon = Icons.Default.Class,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                KpiStatCard(
+                                    title = "Cartes générées",
+                                    value = stats.generatedCardsCount.toString(),
+                                    icon = Icons.Default.CheckCircle,
+                                    containerColor = StatusSuccessContainer,
+                                    contentColor = StatusSuccess,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KpiStatCard(
+                                    title = "Cartes incomplètes",
+                                    value = stats.incompleteCardsCount.toString(),
+                                    icon = Icons.Default.WarningAmber,
+                                    containerColor = StatusWarningContainer,
+                                    contentColor = StatusWarning,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Actions rapides
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Button(
+                        onClick = { onAddStudentClick(state.classSummaries.firstOrNull()?.classroom?.id) },
+                        enabled = state.classSummaries.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("dashboard_add_student_button")
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Nouvel élève")
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenClassesTab,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("dashboard_classes_button")
+                    ) {
+                        Icon(Icons.Default.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Cartes par classe")
+                    }
+                }
+            }
+
+            // Résumé par classe
+            item {
+                Text(
+                    text = "Classes de l'établissement",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (state.classSummaries.isEmpty()) {
+                item {
+                    EmptyStateView(
+                        icon = Icons.Default.Class,
+                        title = "Aucune classe configurée",
+                        subtitle = "Créez vos classes depuis l'onglet Classes ou les Paramètres pour commencer à enregistrer vos élèves.",
+                        actionLabel = "Gérer les classes",
+                        onActionClick = onOpenClassesTab
+                    )
+                }
+            } else {
+                items(state.classSummaries, key = { it.classroom.id }) { summary ->
+                    val progress = if (summary.studentCount == 0) 0f
+                    else summary.completeCardsCount.toFloat() / summary.studentCount.toFloat()
+
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenClassCards(summary.classroom.id) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = summary.classroom.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (summary.classroom.level.isNotBlank()) {
+                                        Text(
+                                            text = "Niveau : ${summary.classroom.level}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${summary.studentCount} élève(s)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = "Voir les cartes",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${summary.completeCardsCount} carte(s) prête(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusSuccess
+                                )
+                                if (summary.missingPhotosCount > 0) {
+                                    Text(
+                                        text = "${summary.missingPhotosCount} photo(s) manquante(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusWarning
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

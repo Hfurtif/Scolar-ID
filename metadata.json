@@ -1,0 +1,6 @@
+{
+  "name": "ScolarID",
+  "description": "Application de gestion des élèves et génération de cartes d'identité scolaires recto-verso (CR80, PDF A4, QR code).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
