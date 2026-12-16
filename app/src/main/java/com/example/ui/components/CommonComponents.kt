@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +38,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,8 +63,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.data.model.CountryCatalog
 import com.example.data.model.CountryInfo
+import com.example.data.model.DriveSyncConflict
 import com.example.data.model.DriveSyncStatus
 import com.example.data.model.DriveSyncUiState
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StatusWarning
@@ -83,18 +89,20 @@ fun DriveSyncStatusBanner(
     val containerColor = when (syncState.status) {
         DriveSyncStatus.SYNCED -> StatusSuccessContainer
         DriveSyncStatus.PENDING, DriveSyncStatus.NEEDS_REAUTH -> StatusWarningContainer
+        DriveSyncStatus.QUOTA_EXCEEDED, DriveSyncStatus.CONFLICT -> StatusErrorContainer
         DriveSyncStatus.SYNCING -> MaterialTheme.colorScheme.primaryContainer
     }
     val contentColor = when (syncState.status) {
         DriveSyncStatus.SYNCED -> StatusSuccess
         DriveSyncStatus.PENDING, DriveSyncStatus.NEEDS_REAUTH -> StatusWarning
+        DriveSyncStatus.QUOTA_EXCEEDED, DriveSyncStatus.CONFLICT -> StatusError
         DriveSyncStatus.SYNCING -> MaterialTheme.colorScheme.primary
     }
     val icon = when (syncState.status) {
         DriveSyncStatus.SYNCED -> Icons.Default.CloudDone
         DriveSyncStatus.PENDING -> if (syncState.isOnline) Icons.Default.CloudSync else Icons.Default.CloudOff
         DriveSyncStatus.SYNCING -> Icons.Default.CloudSync
-        DriveSyncStatus.NEEDS_REAUTH -> Icons.Default.WarningAmber
+        DriveSyncStatus.NEEDS_REAUTH, DriveSyncStatus.QUOTA_EXCEEDED, DriveSyncStatus.CONFLICT -> Icons.Default.WarningAmber
     }
 
     val subtitleText = buildString {
@@ -104,7 +112,7 @@ fun DriveSyncStatusBanner(
             append("Google Drive • Dossier « Cartes scolaires »")
         }
         if (syncState.pendingUploadsCount > 0) {
-            append(" • ${syncState.pendingUploadsCount} fichier(s) en file")
+            append(" • ${syncState.pendingUploadsCount} élément(s) en file")
         } else if (syncState.lastSyncedAt > 0L && syncState.status == DriveSyncStatus.SYNCED) {
             val formatted = remember(syncState.lastSyncedAt) {
                 SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(syncState.lastSyncedAt))
@@ -158,8 +166,14 @@ fun DriveSyncStatusBanner(
                 )
             }
             if (syncState.status != DriveSyncStatus.SYNCING) {
+                val actionText = when (syncState.status) {
+                    DriveSyncStatus.NEEDS_REAUTH -> "Autoriser"
+                    DriveSyncStatus.CONFLICT -> "Résoudre"
+                    DriveSyncStatus.QUOTA_EXCEEDED -> "Réessayer"
+                    else -> "Synchroniser"
+                }
                 Text(
-                    text = if (syncState.status == DriveSyncStatus.NEEDS_REAUTH) "Autoriser" else "Synchroniser",
+                    text = actionText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = contentColor
@@ -167,6 +181,62 @@ fun DriveSyncStatusBanner(
             }
         }
     }
+}
+
+@Composable
+fun DriveSyncConflictDialog(
+    conflict: DriveSyncConflict,
+    onKeepLocalOverwriteDrive: () -> Unit,
+    onLoadDriveOverwriteLocal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val formatter = remember { SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE) }
+    val localDate = remember(conflict.localUpdatedAt) { formatter.format(Date(conflict.localUpdatedAt)) }
+    val remoteDate = remember(conflict.remoteUpdatedAt) { formatter.format(Date(conflict.remoteUpdatedAt)) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Conflit Google Drive détecté", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Le fichier de sauvegarde sur Google Drive a été modifié plus récemment (probablement depuis un autre appareil).",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("• Version locale : $localDate", style = MaterialTheme.typography.bodySmall)
+                        Text("• Version Drive : $remoteDate", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Button(
+                    onClick = onLoadDriveOverwriteLocal,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Charger la version Drive")
+                }
+                OutlinedButton(
+                    onClick = onKeepLocalOverwriteDrive,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusError),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Garder local et écraser Drive")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Plus tard")
+            }
+        }
+    )
 }
 
 /**

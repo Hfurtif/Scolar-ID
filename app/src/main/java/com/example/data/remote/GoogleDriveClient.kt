@@ -3,19 +3,27 @@ package com.example.data.remote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class DriveUnauthorizedException(message: String) : IOException(message)
+
+class DriveQuotaExceededException(message: String) : IOException(message)
 
 data class DriveFolderHierarchy(
     val rootFolderId: String,
@@ -45,7 +53,8 @@ data class DriveFolderHierarchy(
 }
 
 /**
- * Client REST Google Drive v3 minimaliste fonctionnant uniquement avec le scope `drive.file`.
+ * Client REST Google Drive v3 minimaliste fonctionnant uniquement avec le scope `drive.file`,
+ * avec envoi en streaming (sans readBytes), suppression distante et distinction des erreurs 403 quota.
  */
 class GoogleDriveClient {
 
@@ -59,6 +68,7 @@ class GoogleDriveClient {
         private const val FILES_ENDPOINT = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/drive/v3/files"
         private const val FOLDER_MIME = "application/vnd.google-apps.folder"
+        private const val STREAM_BUFFER_SIZE = 16 * 1024
     }
 
     suspend fun ensureFolderHierarchy(accessToken: String): DriveFolderHierarchy =
@@ -103,13 +113,14 @@ class GoogleDriveClient {
         jsonContent: String
     ): String = withContext(Dispatchers.IO) {
         val bytes = jsonContent.toByteArray(Charsets.UTF_8)
-        upsertBytes(
+        upsertContent(
             accessToken = accessToken,
             existingFileId = existingFileId,
             parentFolderId = parentFolderId,
             fileName = fileName,
             mimeType = "application/json",
-            bytes = bytes
+            bytes = bytes,
+            localFile = null
         )
     }
 
@@ -121,15 +132,35 @@ class GoogleDriveClient {
         mimeType: String,
         localFile: File
     ): String = withContext(Dispatchers.IO) {
-        val bytes = localFile.readBytes()
-        upsertBytes(
+        upsertContent(
             accessToken = accessToken,
             existingFileId = existingFileId,
             parentFolderId = parentFolderId,
             fileName = remoteFileName,
             mimeType = mimeType,
-            bytes = bytes
+            bytes = null,
+            localFile = localFile
         )
+    }
+
+    suspend fun deleteFile(
+        accessToken: String,
+        fileId: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$FILES_ENDPOINT/$fileId")
+            .header("Authorization", "Bearer $accessToken")
+            .delete()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 404) return@withContext true
+            val raw = response.body?.string().orEmpty()
+            checkDriveResponseErrors(response, raw)
+            if (!response.isSuccessful) {
+                throw IOException("Erreur suppression Drive (${response.code}) : $raw")
+            }
+            true
+        }
     }
 
     suspend fun downloadText(accessToken: String, fileId: String): String = withContext(Dispatchers.IO) {
@@ -139,7 +170,10 @@ class GoogleDriveClient {
             .get()
             .build()
         client.newCall(request).execute().use { response ->
-            checkAuthErrors(response.code, response.message)
+            if (response.code == 401 || response.code == 403) {
+                val errBody = response.body?.string().orEmpty()
+                checkDriveResponseErrors(response, errBody)
+            }
             if (!response.isSuccessful) {
                 throw IOException("Erreur téléchargement Drive (${response.code})")
             }
@@ -159,7 +193,10 @@ class GoogleDriveClient {
             .get()
             .build()
         client.newCall(request).execute().use { response ->
-            checkAuthErrors(response.code, response.message)
+            if (response.code == 401 || response.code == 403) {
+                val errBody = response.body?.string().orEmpty()
+                checkDriveResponseErrors(response, errBody)
+            }
             if (response.code == 404) return@withContext false
             if (!response.isSuccessful) {
                 throw IOException("Erreur téléchargement média Drive (${response.code})")
@@ -197,8 +234,8 @@ class GoogleDriveClient {
             .build()
 
         client.newCall(request).execute().use { response ->
-            checkAuthErrors(response.code, response.message)
             val raw = response.body?.string().orEmpty()
+            checkDriveResponseErrors(response, raw)
             if (!response.isSuccessful) {
                 throw IOException("Impossible de créer le dossier « $name » (${response.code}) : $raw")
             }
@@ -221,8 +258,8 @@ class GoogleDriveClient {
             .build()
 
         client.newCall(request).execute().use { response ->
-            checkAuthErrors(response.code, response.message)
             val raw = response.body?.string().orEmpty()
+            checkDriveResponseErrors(response, raw)
             if (!response.isSuccessful) {
                 throw IOException("Erreur recherche Drive (${response.code}) : $raw")
             }
@@ -232,13 +269,14 @@ class GoogleDriveClient {
         }
     }
 
-    private fun upsertBytes(
+    private fun upsertContent(
         accessToken: String,
         existingFileId: String?,
         parentFolderId: String,
         fileName: String,
         mimeType: String,
-        bytes: ByteArray
+        bytes: ByteArray?,
+        localFile: File?
     ): String {
         val resolvedExistingId = existingFileId ?: findFileInFolderSync(accessToken, parentFolderId, fileName)
 
@@ -252,10 +290,10 @@ class GoogleDriveClient {
                     put("mimeType", mimeType)
                 },
                 mimeType = mimeType,
-                bytes = bytes
+                bytes = bytes,
+                localFile = localFile
             )
             if (patchResult != null) return patchResult
-            // Si 404 (supprimé manuellement du Drive), recréer via POST
         }
 
         val postResult = executeMultipartUpload(
@@ -268,7 +306,8 @@ class GoogleDriveClient {
                 put("parents", JSONArray().apply { put(parentFolderId) })
             },
             mimeType = mimeType,
-            bytes = bytes
+            bytes = bytes,
+            localFile = localFile
         )
         return postResult ?: throw IOException("Échec de l'envoi vers Google Drive pour $fileName.")
     }
@@ -290,7 +329,8 @@ class GoogleDriveClient {
         method: String,
         metadata: JSONObject,
         mimeType: String,
-        bytes: ByteArray
+        bytes: ByteArray?,
+        localFile: File?
     ): String? {
         val boundary = "scolarid_${UUID.randomUUID()}"
         val partHeader = buildString {
@@ -302,12 +342,41 @@ class GoogleDriveClient {
         }.toByteArray(Charsets.UTF_8)
         val partFooter = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
 
-        val fullBody = ByteArray(partHeader.size + bytes.size + partFooter.size)
-        System.arraycopy(partHeader, 0, fullBody, 0, partHeader.size)
-        System.arraycopy(bytes, 0, fullBody, partHeader.size, bytes.size)
-        System.arraycopy(partFooter, 0, fullBody, partHeader.size + bytes.size, partFooter.size)
+        val contentType = "multipart/related; boundary=$boundary".toMediaType()
+        val requestBody: RequestBody = if (localFile != null) {
+            object : RequestBody() {
+                override fun contentType(): MediaType = contentType
+                override fun contentLength(): Long =
+                    partHeader.size.toLong() + localFile.length() + partFooter.size.toLong()
 
-        val requestBody = fullBody.toRequestBody("multipart/related; boundary=$boundary".toMediaType())
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(partHeader)
+                    val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                    FileInputStream(localFile).use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            sink.write(buffer, 0, read)
+                        }
+                    }
+                    sink.write(partFooter)
+                }
+            }
+        } else {
+            val payload = bytes ?: ByteArray(0)
+            object : RequestBody() {
+                override fun contentType(): MediaType = contentType
+                override fun contentLength(): Long =
+                    partHeader.size.toLong() + payload.size.toLong() + partFooter.size.toLong()
+
+                override fun writeTo(sink: BufferedSink) {
+                    sink.write(partHeader)
+                    sink.write(payload)
+                    sink.write(partFooter)
+                }
+            }
+        }
+
         val builder = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $accessToken")
@@ -315,11 +384,11 @@ class GoogleDriveClient {
         if (method == "PATCH") builder.patch(requestBody) else builder.post(requestBody)
 
         client.newCall(builder.build()).execute().use { response ->
-            checkAuthErrors(response.code, response.message)
             if (method == "PATCH" && response.code == 404) {
                 return null
             }
             val raw = response.body?.string().orEmpty()
+            checkDriveResponseErrors(response, raw)
             if (!response.isSuccessful) {
                 throw IOException("Erreur envoi Drive (${response.code}) : $raw")
             }
@@ -327,10 +396,41 @@ class GoogleDriveClient {
         }
     }
 
-    private fun checkAuthErrors(code: Int, message: String) {
-        if (code == 401 || code == 403) {
-            throw DriveUnauthorizedException("Session Google Drive expirée ou non autorisée ($code : $message).")
+    private fun checkDriveResponseErrors(response: Response, rawBody: String) {
+        val code = response.code
+        if (code == 401) {
+            throw DriveUnauthorizedException("Session Google Drive expirée (401 : ${response.message}).")
         }
+        if (code == 403) {
+            val (reason, apiMessage) = extractDriveErrorDetails(rawBody)
+            val combined = "$reason $apiMessage".lowercase(Locale.ROOT)
+            val isQuotaOrRate = combined.contains("quota") ||
+                combined.contains("ratelimit") ||
+                combined.contains("user_rate_limit") ||
+                combined.contains("dailylimit") ||
+                combined.contains("storage")
+            if (isQuotaOrRate) {
+                throw DriveQuotaExceededException(
+                    "Quota Google Drive ou limite de requêtes dépassé ($reason). Libérez de l'espace ou réessayez plus tard."
+                )
+            }
+            throw DriveUnauthorizedException(
+                "Accès Google Drive refusé (403 : ${apiMessage.ifBlank { response.message }})."
+            )
+        }
+    }
+
+    private fun extractDriveErrorDetails(rawBody: String): Pair<String, String> {
+        if (rawBody.isBlank()) return "" to ""
+        return runCatching {
+            val errorObj = JSONObject(rawBody).optJSONObject("error") ?: return "" to ""
+            val message = errorObj.optString("message")
+            val errors = errorObj.optJSONArray("errors")
+            val reason = if (errors != null && errors.length() > 0) {
+                errors.getJSONObject(0).optString("reason")
+            } else ""
+            reason to message
+        }.getOrDefault("" to "")
     }
 
     private fun escapeQueryValue(raw: String): String {

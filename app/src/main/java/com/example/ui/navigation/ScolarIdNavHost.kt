@@ -30,8 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,8 +52,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.model.DriveSyncUiState
+import com.example.data.model.SyncConflictResolution
 import com.example.data.remote.DriveAuthorizationOutcome
 import com.example.di.AppContainer
+import com.example.ui.components.DriveSyncConflictDialog
 import com.example.ui.screens.auth.AuthScreen
 import com.example.ui.screens.auth.AuthViewModel
 import com.example.ui.screens.cards.ClassCardsScreen
@@ -150,27 +154,60 @@ private fun SchoolSessionHost(
             }
     }
 
-    val onSyncClick: () -> Unit = remember(schoolId, context) {
+    var showConflictDialog by remember(syncState.conflict) {
+        mutableStateOf(syncState.conflict != null)
+    }
+
+    val onSyncClick: () -> Unit = remember(schoolId, context, syncState.conflict) {
         {
-            scope.launch {
-                when (val outcome = container.googleAuthHelper.requestDriveAccess(context)) {
-                    is DriveAuthorizationOutcome.Authorized -> {
-                        container.repository.syncWithDriveNow(
-                            schoolId = schoolId,
-                            explicitAccessToken = outcome.accessToken
-                        )
-                    }
-                    is DriveAuthorizationOutcome.NeedsResolution -> {
-                        driveConsentLauncher.launch(
-                            IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
-                        )
-                    }
-                    is DriveAuthorizationOutcome.Error -> {
-                        container.repository.syncWithDriveNow(schoolId)
+            if (syncState.conflict != null) {
+                showConflictDialog = true
+            } else {
+                scope.launch {
+                    when (val outcome = container.googleAuthHelper.requestDriveAccess(context)) {
+                        is DriveAuthorizationOutcome.Authorized -> {
+                            container.repository.syncWithDriveNow(
+                                schoolId = schoolId,
+                                explicitAccessToken = outcome.accessToken
+                            )
+                        }
+                        is DriveAuthorizationOutcome.NeedsResolution -> {
+                            driveConsentLauncher.launch(
+                                IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
+                            )
+                        }
+                        is DriveAuthorizationOutcome.Error -> {
+                            container.repository.syncWithDriveNow(schoolId)
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showConflictDialog && syncState.conflict != null) {
+        DriveSyncConflictDialog(
+            conflict = syncState.conflict!!,
+            onKeepLocalOverwriteDrive = {
+                showConflictDialog = false
+                scope.launch {
+                    container.repository.resolveDriveConflict(
+                        schoolId = schoolId,
+                        resolution = SyncConflictResolution.KEEP_LOCAL_OVERWRITE_DRIVE
+                    )
+                }
+            },
+            onLoadDriveOverwriteLocal = {
+                showConflictDialog = false
+                scope.launch {
+                    container.repository.resolveDriveConflict(
+                        schoolId = schoolId,
+                        resolution = SyncConflictResolution.LOAD_DRIVE_OVERWRITE_LOCAL
+                    )
+                }
+            },
+            onDismiss = { showConflictDialog = false }
+        )
     }
 
     // Lancer une synchronisation au démarrage de session (silencieuse si hors ligne)

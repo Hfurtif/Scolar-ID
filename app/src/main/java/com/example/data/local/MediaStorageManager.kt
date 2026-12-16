@@ -155,17 +155,24 @@ class MediaStorageManager(private val context: Context) {
         uri: Uri,
         previousPath: String? = null
     ): String? = withContext(Dispatchers.IO) {
-        val decoded = decodeBitmapFromUri(uri, maxDimension = 1000) ?: return@withContext null
+        val decoded = decodeBitmapFromUri(uri, maxDimension = 800) ?: return@withContext null
         val cropped = centerCropToRatio(decoded, targetAspect = 3f / 4f, targetWidth = 480, targetHeight = 640)
+        if (cropped !== decoded) {
+            decoded.recycle()
+        }
         val safeMatricule = matricule.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        saveSchoolBitmap(
-            schoolId = schoolId,
-            subFolder = "students",
-            fileNamePrefix = "stu_$safeMatricule",
-            bitmap = cropped,
-            preserveTransparency = false,
-            previousPath = previousPath
-        )
+        try {
+            saveSchoolBitmap(
+                schoolId = schoolId,
+                subFolder = "students",
+                fileNamePrefix = "stu_$safeMatricule",
+                bitmap = cropped,
+                preserveTransparency = false,
+                previousPath = previousPath
+            )
+        } finally {
+            cropped.recycle()
+        }
     }
 
     fun deleteFileIfOwned(path: String?) {
@@ -174,6 +181,15 @@ class MediaStorageManager(private val context: Context) {
             val file = File(path)
             if (file.canonicalPath.startsWith(mediaRootDir.canonicalPath + File.separator)) {
                 file.delete()
+            }
+        }
+    }
+
+    fun deleteSchoolDirectory(schoolId: String) {
+        runCatching {
+            val dir = File(mediaRootDir, schoolFolderName(schoolId))
+            if (dir.exists()) {
+                dir.deleteRecursively()
             }
         }
     }
@@ -209,7 +225,11 @@ class MediaStorageManager(private val context: Context) {
             cropY = ((source.height - cropH) / 2).coerceAtLeast(0)
         }
         val cropped = Bitmap.createBitmap(source, cropX, cropY, cropW, cropH)
-        return Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+        val scaled = Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+        if (scaled !== cropped) {
+            cropped.recycle()
+        }
+        return scaled
     }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -222,6 +242,10 @@ class MediaStorageManager(private val context: Context) {
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
             else -> return bitmap
         }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) {
+            bitmap.recycle()
+        }
+        return rotated
     }
 }

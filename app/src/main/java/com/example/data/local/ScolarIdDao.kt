@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.ClassroomEntity
+import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -29,8 +30,11 @@ interface ScolarIdDao {
     @Query("UPDATE school_profiles SET pendingSync = :pending, updatedAt = :updatedAt WHERE schoolId = :schoolId")
     suspend fun markProfilePendingSync(schoolId: String, pending: Boolean, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE school_profiles SET pendingSync = 0, lastSyncedAt = :syncedAt WHERE schoolId = :schoolId")
-    suspend fun markProfileSynced(schoolId: String, syncedAt: Long)
+    @Query("UPDATE school_profiles SET pendingSync = 0, lastSyncedAt = :syncedAt, lastRemoteUpdatedAt = :remoteUpdatedAt WHERE schoolId = :schoolId")
+    suspend fun markProfileSynced(schoolId: String, syncedAt: Long, remoteUpdatedAt: Long = syncedAt)
+
+    @Query("DELETE FROM school_profiles WHERE schoolId = :schoolId")
+    suspend fun deleteSchoolProfile(schoolId: String)
 
     // --- Classes ---
     @Query("SELECT * FROM classrooms WHERE schoolId = :schoolId ORDER BY level ASC, name ASC")
@@ -116,6 +120,25 @@ interface ScolarIdDao {
     @Query("DELETE FROM pending_drive_uploads WHERE schoolId = :schoolId AND entityType = :entityType AND entityId = :entityId")
     suspend fun deletePendingUploadsForEntity(schoolId: String, entityType: String, entityId: String)
 
+    @Query("DELETE FROM pending_drive_uploads WHERE schoolId = :schoolId")
+    suspend fun deleteAllPendingUploads(schoolId: String)
+
+    // --- File d'attente suppressions Google Drive ---
+    @Query("SELECT * FROM pending_drive_deletions WHERE schoolId = :schoolId ORDER BY createdAt ASC")
+    fun observePendingDeletions(schoolId: String): Flow<List<PendingDriveDeletionEntity>>
+
+    @Query("SELECT * FROM pending_drive_deletions WHERE schoolId = :schoolId ORDER BY createdAt ASC")
+    suspend fun getPendingDeletions(schoolId: String): List<PendingDriveDeletionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingDeletion(deletion: PendingDriveDeletionEntity)
+
+    @Query("DELETE FROM pending_drive_deletions WHERE id = :id")
+    suspend fun deletePendingDeletion(id: String)
+
+    @Query("DELETE FROM pending_drive_deletions WHERE schoolId = :schoolId")
+    suspend fun deleteAllPendingDeletions(schoolId: String)
+
     @Transaction
     suspend fun replaceSchoolDataFromCloud(
         profile: SchoolProfileEntity,
@@ -127,5 +150,14 @@ interface ScolarIdDao {
         upsertSchoolProfile(profile)
         if (classrooms.isNotEmpty()) insertClassrooms(classrooms)
         if (students.isNotEmpty()) insertStudents(students)
+    }
+
+    @Transaction
+    suspend fun wipeLocalSchoolData(schoolId: String) {
+        deleteAllStudents(schoolId)
+        deleteAllClassrooms(schoolId)
+        deleteAllPendingUploads(schoolId)
+        deleteAllPendingDeletions(schoolId)
+        deleteSchoolProfile(schoolId)
     }
 }

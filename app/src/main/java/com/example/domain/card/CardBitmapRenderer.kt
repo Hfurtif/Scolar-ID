@@ -35,6 +35,7 @@ class CardBitmapRenderer(private val context: Context) {
         const val CARD_WIDTH_PX = 1011
         const val CARD_HEIGHT_PX = 638
         const val CORNER_RADIUS_PX = 36f
+        private const val MAX_SOURCE_BITMAP_PX = 800
     }
 
     private val sansTypeface: Typeface =
@@ -129,6 +130,7 @@ class CardBitmapRenderer(private val context: Context) {
         val textStartX = if (logoBitmap != null) {
             val logoRect = RectF(28f, 18f, 134f, 124f)
             drawBitmapFitInside(canvas, logoBitmap, logoRect)
+            logoBitmap.recycle()
             154f
         } else {
             34f
@@ -324,6 +326,7 @@ class CardBitmapRenderer(private val context: Context) {
         // Filigrane du logo en transparence au centre (uniquement si l'école a un logo)
         if (logoBitmap != null) {
             drawCenteredWatermark(canvas, logoBitmap, RectF(w * 0.30f, 175f, w * 0.70f, 510f), alpha = 28)
+            logoBitmap.recycle()
         }
 
         // Informations clés à gauche
@@ -367,6 +370,7 @@ class CardBitmapRenderer(private val context: Context) {
         val sigBitmap = loadBitmapSafe(school.signaturePath)
         if (sigBitmap != null) {
             drawBitmapFitInside(canvas, sigBitmap, RectF(sigBox.left + 24f, sigBox.top + 62f, sigBox.right - 24f, sigBox.bottom - 72f))
+            sigBitmap.recycle()
         }
 
         if (school.directorName.isNotBlank() || school.directorTitle.isNotBlank()) {
@@ -460,6 +464,7 @@ class CardBitmapRenderer(private val context: Context) {
         val logoBitmap = loadBitmapSafe(school.logoPath)
         val textStartX = if (logoBitmap != null) {
             drawBitmapFitInside(canvas, logoBitmap, RectF(26f, 16f, 118f, 108f))
+            logoBitmap.recycle()
             136f
         } else {
             32f
@@ -512,6 +517,7 @@ class CardBitmapRenderer(private val context: Context) {
             strokeWidth = 3f
         })
         canvas.drawBitmap(qrBitmap, null, RectF(qrBgRect.left + 8f, qrBgRect.top + 8f, qrBgRect.right - 8f, qrBgRect.bottom - 8f), null)
+        qrBitmap.recycle()
 
         // Champs à droite dans une carte translucide moderne
         val infoCardRect = RectF(262f, 150f, w - 28f, 558f)
@@ -607,6 +613,7 @@ class CardBitmapRenderer(private val context: Context) {
         val logoBitmap = loadBitmapSafe(school.logoPath)
         if (logoBitmap != null) {
             drawCenteredWatermark(canvas, logoBitmap, RectF(w * 0.28f, 130f, w * 0.72f, 500f), alpha = 24)
+            logoBitmap.recycle()
         }
 
         // Étiquettes sur fond bleu (primary) à gauche
@@ -648,6 +655,7 @@ class CardBitmapRenderer(private val context: Context) {
         val sigBitmap = loadBitmapSafe(school.signaturePath)
         if (sigBitmap != null) {
             drawBitmapFitInside(canvas, sigBitmap, RectF(sigBox.left + 26f, sigBox.top + 74f, sigBox.right - 26f, sigBox.bottom - 80f))
+            sigBitmap.recycle()
         }
 
         if (school.directorTitle.isNotBlank()) {
@@ -738,6 +746,7 @@ class CardBitmapRenderer(private val context: Context) {
             canvas.clipPath(Path().apply { addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW) })
             drawBitmapCenterCrop(canvas, photoBitmap, rect)
             canvas.restore()
+            photoBitmap.recycle()
         } else {
             val placeholderPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#64748B")
@@ -902,11 +911,38 @@ class CardBitmapRenderer(private val context: Context) {
         canvas.drawRoundRect(RectF(1.25f, 1.25f, w - 1.25f, h - 1.25f), CORNER_RADIUS_PX, CORNER_RADIUS_PX, stroke)
     }
 
-    private fun loadBitmapSafe(path: String?): Bitmap? {
+    private fun loadBitmapSafe(path: String?, maxDimension: Int = MAX_SOURCE_BITMAP_PX): Bitmap? {
         if (path.isNullOrBlank()) return null
         val file = File(path)
         if (!file.exists()) return null
-        return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            var sampleSize = 1
+            while (srcW / sampleSize > maxDimension || srcH / sampleSize > maxDimension) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return@runCatching null
+            val maxSide = maxOf(decoded.width, decoded.height)
+            if (maxSide > maxDimension) {
+                val scale = maxDimension.toFloat() / maxSide.toFloat()
+                val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                if (scaled !== decoded) {
+                    decoded.recycle()
+                }
+                scaled
+            } else {
+                decoded
+            }
+        }.getOrNull()
     }
 
     private fun parseColorSafe(hex: String, fallback: Int): Int {

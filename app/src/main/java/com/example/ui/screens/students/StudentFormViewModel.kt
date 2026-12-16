@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -37,7 +38,7 @@ data class StudentFormUiState(
     val birthDateAndPlace: String = "",
     val matricule: String = "",
     val autoMatriculeEnabled: Boolean = true,
-    val matriculePrefix: String = "EL-2026-",
+    val matriculePrefix: String = AcademicYearDefaults.defaultMatriculePrefix(),
     val parentContact: String = "",
     val photoPath: String? = null,
     val pendingCropBitmap: Bitmap? = null,
@@ -72,7 +73,8 @@ class StudentFormViewModel(
     init {
         viewModelScope.launch {
             schoolProfile = repository.getSchoolProfile(schoolId)
-            val prefix = schoolProfile?.matriculePrefix?.ifBlank { "EL-2026-" } ?: "EL-2026-"
+            val prefix = schoolProfile?.matriculePrefix?.ifBlank { AcademicYearDefaults.defaultMatriculePrefix() }
+                ?: AcademicYearDefaults.defaultMatriculePrefix()
             _uiState.update { it.copy(matriculePrefix = prefix) }
 
             repository.observeClassrooms(schoolId).collect { classes ->

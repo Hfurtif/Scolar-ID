@@ -43,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.CountryCatalog
@@ -99,6 +101,7 @@ fun SchoolSetupScreen(
     var showAddClassDialog by remember { mutableStateOf(false) }
     var editingClassroom by remember { mutableStateOf<ClassroomEntity?>(null) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+    var clearLocalOnLogout by remember { mutableStateOf(false) }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { viewModel.onImagePicked(it, PendingCropTarget.LOGO) }
@@ -163,11 +166,33 @@ fun SchoolSetupScreen(
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
             title = { Text("Se déconnecter ?") },
-            text = { Text("Votre établissement reste sauvegardé dans votre Google Drive (dossier « Cartes scolaires »). En vous reconnectant avec ce compte Google depuis n'importe quel appareil, toutes vos données seront rechargées.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Votre établissement reste sauvegardé dans votre Google Drive (dossier « Cartes scolaires »). En vous reconnectant avec ce compte Google depuis n'importe quel appareil, toutes vos données seront rechargées."
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { clearLocalOnLogout = !clearLocalOnLogout }
+                    ) {
+                        Checkbox(
+                            checked = clearLocalOnLogout,
+                            onCheckedChange = { clearLocalOnLogout = it }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Effacer aussi les données locales de cet appareil",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 Button(onClick = {
                     showLogoutConfirm = false
-                    viewModel.logout()
+                    viewModel.logout(clearLocalData = clearLocalOnLogout)
                 }) {
                     Text("Déconnexion")
                 }
@@ -401,7 +426,7 @@ fun SchoolSetupScreen(
                             value = profile.academicYear,
                             onValueChange = { v -> viewModel.updateProfile { it.copy(academicYear = v) } },
                             label = { Text("Année scolaire *") },
-                            placeholder = { Text("2026-2027") },
+                            placeholder = { Text(AcademicYearDefaults.currentAcademicYear()) },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(0.75f)
@@ -456,7 +481,7 @@ fun SchoolSetupScreen(
                         value = profile.matriculePrefix,
                         onValueChange = { v -> viewModel.updateProfile { it.copy(matriculePrefix = v) } },
                         label = { Text("Préfixe de matricule automatique") },
-                        placeholder = { Text("Ex. EL-2026-") },
+                        placeholder = { Text("Ex. ${AcademicYearDefaults.defaultMatriculePrefix()}") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

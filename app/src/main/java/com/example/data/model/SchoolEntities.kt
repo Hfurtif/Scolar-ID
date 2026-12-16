@@ -24,8 +24,8 @@ data class SchoolProfileEntity(
     val directorName: String = "",
     val directorTitle: String = "Le Directeur / La Directrice",
     val signaturePath: String? = null,
-    val academicYear: String = "2026-2027",
-    val matriculePrefix: String = "EL-2026-",
+    val academicYear: String = AcademicYearDefaults.currentAcademicYear(),
+    val matriculePrefix: String = AcademicYearDefaults.defaultMatriculePrefix(),
     val cardTemplate: String = CardTemplateType.CLASSIC.name,
     val primaryColorHex: String = "#0F2744",
     val accentColorHex: String = "#D4AF37",
@@ -36,6 +36,7 @@ data class SchoolProfileEntity(
     val driveSignatureFileId: String? = null,
     val pendingSync: Boolean = true,
     val lastSyncedAt: Long = 0L,
+    val lastRemoteUpdatedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -112,5 +113,20 @@ data class PendingDriveUploadEntity(
     val entityType: String,
     val entityId: String,
     val existingDriveFileId: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * File d'attente hors-ligne pour supprimer les fichiers Google Drive associés
+ * lorsqu'un élève ou une classe est supprimé(e) localement.
+ */
+@Entity(
+    tableName = "pending_drive_deletions",
+    indices = [Index(value = ["schoolId"])]
+)
+data class PendingDriveDeletionEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val schoolId: String,
+    val driveFileId: String,
     val createdAt: Long = System.currentTimeMillis()
 )

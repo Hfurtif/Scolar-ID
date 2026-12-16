@@ -80,9 +80,11 @@ class CardExportManager(
         )
         canvas.drawText("RECTO (85,6 × 54 mm)", leftX, rectoTop - 12f, labelPaint)
         drawCardWithCropMarks(canvas, recto, RectF(leftX, rectoTop, leftX + CR80_WIDTH_PT, rectoTop + CR80_HEIGHT_PT))
+        recto.recycle()
 
         canvas.drawText("VERSO (85,6 × 54 mm)", leftX, versoTop - 12f, labelPaint)
         drawCardWithCropMarks(canvas, verso, RectF(leftX, versoTop, leftX + CR80_WIDTH_PT, versoTop + CR80_HEIGHT_PT))
+        verso.recycle()
 
         doc.finishPage(page)
 
@@ -140,6 +142,7 @@ class CardExportManager(
                     rectoBmp,
                     RectF(x, y, x + CR80_WIDTH_PT, y + CR80_HEIGHT_PT)
                 )
+                rectoBmp.recycle()
             }
             doc.finishPage(rectoPage)
 
@@ -164,6 +167,7 @@ class CardExportManager(
                     versoBmp,
                     RectF(x, y, x + CR80_WIDTH_PT, y + CR80_HEIGHT_PT)
                 )
+                versoBmp.recycle()
             }
             doc.finishPage(versoPage)
         }
@@ -191,7 +195,9 @@ class CardExportManager(
         val verso = renderer.renderVerso(school, student, classroomName, clipRoundedCorners = true)
 
         FileOutputStream(rectoFile).use { recto.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        recto.recycle()
         FileOutputStream(versoFile).use { verso.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        verso.recycle()
         rectoFile to versoFile
     }
 
@@ -214,10 +220,12 @@ class CardExportManager(
                 zos.putNextEntry(ZipEntry("${safeMat}_recto.png"))
                 recto.compress(Bitmap.CompressFormat.PNG, 100, zos)
                 zos.closeEntry()
+                recto.recycle()
 
                 zos.putNextEntry(ZipEntry("${safeMat}_verso.png"))
                 verso.compress(Bitmap.CompressFormat.PNG, 100, zos)
                 zos.closeEntry()
+                verso.recycle()
             }
         }
         zipFile

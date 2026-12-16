@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.ClassroomEntity
+import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -14,9 +17,10 @@ import com.example.data.model.StudentEntity
         SchoolProfileEntity::class,
         ClassroomEntity::class,
         StudentEntity::class,
-        PendingDriveUploadEntity::class
+        PendingDriveUploadEntity::class,
+        PendingDriveDeletionEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -26,6 +30,89 @@ abstract class ScolarIdDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: ScolarIdDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "school_profiles", "googleEmail", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "school_profiles", "driveRootFolderId", "TEXT")
+                addColumnIfMissing(db, "school_profiles", "driveJsonFileId", "TEXT")
+                addColumnIfMissing(db, "school_profiles", "driveLogoFileId", "TEXT")
+                addColumnIfMissing(db, "school_profiles", "driveSignatureFileId", "TEXT")
+                addColumnIfMissing(db, "school_profiles", "pendingSync", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "school_profiles", "lastSyncedAt", "INTEGER NOT NULL DEFAULT 0")
+
+                addColumnIfMissing(db, "classrooms", "driveSnapshotFileId", "TEXT")
+                addColumnIfMissing(db, "students", "drivePhotoFileId", "TEXT")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_drive_uploads` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `localFilePath` TEXT NOT NULL,
+                        `driveSubfolder` TEXT NOT NULL,
+                        `remoteFileName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL,
+                        `existingDriveFileId` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_drive_uploads_schoolId` ON `pending_drive_uploads` (`schoolId`)"
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "school_profiles", "lastRemoteUpdatedAt", "INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_drive_deletions` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `driveFileId` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_drive_deletions_schoolId` ON `pending_drive_deletions` (`schoolId`)"
+                )
+            }
+        }
+
+        val MIGRATION_1_3 = object : Migration(1, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_2.migrate(db)
+                MIGRATION_2_3.migrate(db)
+            }
+        }
+
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            tableName: String,
+            columnName: String,
+            columnDefinition: String
+        ) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) {
+                        existingColumns.add(cursor.getString(nameIndex))
+                    }
+                }
+            }
+            if (!existingColumns.contains(columnName)) {
+                db.execSQL("ALTER TABLE `$tableName` ADD COLUMN `$columnName` $columnDefinition")
+            }
+        }
+
         fun getInstance(context: Context): ScolarIdDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -33,7 +120,7 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                     ScolarIdDatabase::class.java,
                     "scolarid_database.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
                     .build()
                     .also { INSTANCE = it }
             }

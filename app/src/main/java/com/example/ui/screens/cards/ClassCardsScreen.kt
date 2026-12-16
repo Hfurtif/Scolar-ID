@@ -597,13 +597,22 @@ private fun StudentCardGridItem(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (student.photoPath.isNullOrBlank()) {
+                if (!student.isCardComplete) {
+                    val missingInfoOnly = !student.photoPath.isNullOrBlank()
+                    val badgeLabel = when {
+                        missingInfoOnly -> "Carte incomplète"
+                        student.lastName.isBlank() ||
+                            student.firstName.isBlank() ||
+                            student.birthDateAndPlace.isBlank() ||
+                            student.parentContact.isBlank() -> "Carte incomplète"
+                        else -> "Photo manquante"
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = StatusWarningContainer
                     ) {
                         Text(
-                            text = "Photo manquante",
+                            text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = StatusWarning,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

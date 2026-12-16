@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.ExistingStudentAction
 import com.example.data.model.ImportCandidate
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
@@ -64,7 +68,7 @@ import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.StatusWarningContainer
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BatchImportScreen(
     viewModel: BatchImportViewModel,
@@ -87,6 +91,53 @@ fun BatchImportScreen(
             onSave = { updated ->
                 viewModel.updateCandidate(updated)
                 editingCandidate = null
+            }
+        )
+    }
+
+    if (state.showExistingConflictDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissExistingConflictDialog,
+            title = { Text("Élèves déjà inscrits détectés", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${state.existingMatchCount} élève(s) du fichier correspond(ent) déjà à des fiches enregistrées (même nom, prénom et date de naissance).",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Souhaitez-vous ignorer ces élèves ou mettre à jour leurs informations existantes sans créer de doublon ?",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.applyActionToAllExistingAndImport(ExistingStudentAction.IGNORE, onNavigateBack)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Ignorer les élèves existants")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.applyActionToAllExistingAndImport(ExistingStudentAction.UPDATE, onNavigateBack)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mettre à jour leurs fiches")
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.confirmImport(bypassExistingDialog = true, onSuccess = onNavigateBack) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Appliquer mes choix par ligne")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissExistingConflictDialog) {
+                    Text("Annuler")
+                }
             }
         )
     }
@@ -121,7 +172,6 @@ fun BatchImportScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Carte de sélection de fichier (PDF / Excel .xlsx / CSV)
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -137,7 +187,7 @@ fun BatchImportScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Colonnes recommandées : Nom ; Prénom ; Date et lieu de naissance ; Matricule ; Contact des parents",
+                        text = "Colonnes acceptées : Nom et Prénoms (ou Nom ; Prénom) ; Date et lieu de naissance ; Matricule ; Contact des parents. Les lignes incomplètes seront importées comme « carte incomplète ».",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -204,7 +254,7 @@ fun BatchImportScreen(
                     }
                 }
             } else if (state.candidates.isNotEmpty()) {
-                // Bandeau de synthèse + action auto-matricule
+                val hasNotices = state.hasBlockingErrors || state.existingMatchCount > 0 || state.incompleteCount > 0
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -212,7 +262,12 @@ fun BatchImportScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (state.issueCount == 0) StatusSuccessContainer else StatusWarningContainer
+                        color = when {
+                            state.hasBlockingErrors -> StatusErrorContainer
+                            hasNotices -> StatusWarningContainer
+                            else -> StatusSuccessContainer
+                        },
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -220,19 +275,28 @@ fun BatchImportScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (state.issueCount == 0) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
+                                imageVector = if (!hasNotices) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
                                 contentDescription = null,
-                                tint = if (state.issueCount == 0) StatusSuccess else StatusWarning,
+                                tint = when {
+                                    state.hasBlockingErrors -> StatusError
+                                    hasNotices -> StatusWarning
+                                    else -> StatusSuccess
+                                },
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (state.issueCount == 0) {
-                                    "${state.candidates.size} élève(s) prêt(s)"
-                                } else {
-                                    "${state.issueCount} ligne(s) à corriger (${state.duplicateCount} doublon(s), ${state.missingCount} incomplet(s))"
+                                text = buildString {
+                                    append("${state.candidates.size} ligne(s)")
+                                    if (state.existingMatchCount > 0) append(" • ${state.existingMatchCount} existant(s)")
+                                    if (state.incompleteCount > 0) append(" • ${state.incompleteCount} incomplet(s)")
+                                    if (state.blockingDuplicateCount > 0) append(" • ${state.blockingDuplicateCount} doublon(s)")
                                 },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (state.issueCount == 0) StatusSuccess else StatusWarning
+                                color = when {
+                                    state.hasBlockingErrors -> StatusError
+                                    hasNotices -> StatusWarning
+                                    else -> StatusSuccess
+                                }
                             )
                         }
                     }
@@ -246,7 +310,6 @@ fun BatchImportScreen(
                     }
                 }
 
-                // Tableau de vérification éditable
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 12.dp),
@@ -254,67 +317,97 @@ fun BatchImportScreen(
                 ) {
                     items(state.candidates, key = { it.tempId }) { item ->
                         val borderColor = when {
-                            item.isDuplicateInBatch || item.isDuplicateInSchool -> StatusError
-                            item.missingFields.isNotEmpty() -> StatusWarning
+                            item.hasBlockingDuplicates -> StatusError
+                            item.isExistingIdentityMatch || item.isIncomplete -> StatusWarning
                             else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                         }
                         Card(
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(if (item.hasIssues) 1.5.dp else 1.dp, borderColor),
+                            border = BorderStroke(
+                                if (item.hasBlockingDuplicates || item.isExistingIdentityMatch || item.isIncomplete) 1.5.dp else 1.dp,
+                                borderColor
+                            ),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { editingCandidate = item }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = "${item.lastName.ifBlank { "[Nom ?]" }} ${item.firstName.ifBlank { "[Prénom ?]" }}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Mat. : ${item.matricule.ifBlank { "Manquant" }} • Naiss. : ${item.birthDateAndPlace.ifBlank { "Manquante" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Parents : ${item.parentContact.ifBlank { "Manquant" }}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (item.isDuplicateInSchool) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
                                         Text(
-                                            text = "Doublon : ce matricule existe déjà dans l'école",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StatusError
+                                            text = "${item.lastName.ifBlank { "[Nom ?]" }} ${item.firstName.ifBlank { "[Prénom ?]" }}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
                                         )
-                                    } else if (item.isDuplicateInBatch) {
                                         Text(
-                                            text = "Doublon : ce matricule apparaît plusieurs fois dans le fichier",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StatusError
+                                            text = "Mat. : ${item.matricule.ifBlank { "Auto à l'import" }} • Naiss. : ${item.birthDateAndPlace.ifBlank { "Manquante" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Parents : ${item.parentContact.ifBlank { "Manquant" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    if (item.missingFields.isNotEmpty()) {
+                                    IconButton(onClick = { editingCandidate = item }) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Corriger cette ligne")
+                                    }
+                                    IconButton(onClick = { viewModel.removeCandidate(item.tempId) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Retirer cette ligne", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+
+                                if (item.isDuplicateInBatch) {
+                                    Text(
+                                        text = "Doublon : ce matricule apparaît plusieurs fois dans le fichier",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusError
+                                    )
+                                } else if (item.isDuplicateInSchool && !item.isExistingIdentityMatch) {
+                                    Text(
+                                        text = "Doublon : ce matricule existe déjà dans l'école",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusError
+                                    )
+                                }
+
+                                if (item.isIncomplete) {
+                                    Text(
+                                        text = "Carte incomplète (${item.missingFields.joinToString(", ")}) — complétable après import",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusWarning
+                                    )
+                                }
+
+                                if (item.isExistingIdentityMatch) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            text = "Champs manquants : ${item.missingFields.joinToString(", ")}",
+                                            text = "Élève déjà enregistré (Mat. ${item.existingMatricule.orEmpty()}) :",
                                             style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = StatusWarning
                                         )
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FilterChip(
+                                                selected = item.existingAction == ExistingStudentAction.IGNORE,
+                                                onClick = { viewModel.setExistingAction(item.tempId, ExistingStudentAction.IGNORE) },
+                                                label = { Text("Ignorer") }
+                                            )
+                                            FilterChip(
+                                                selected = item.existingAction == ExistingStudentAction.UPDATE,
+                                                onClick = { viewModel.setExistingAction(item.tempId, ExistingStudentAction.UPDATE) },
+                                                label = { Text("Mettre à jour") }
+                                            )
+                                        }
                                     }
-                                }
-                                IconButton(onClick = { editingCandidate = item }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Corriger cette ligne")
-                                }
-                                IconButton(onClick = { viewModel.removeCandidate(item.tempId) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Retirer cette ligne", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -322,7 +415,7 @@ fun BatchImportScreen(
                 }
 
                 Button(
-                    onClick = { viewModel.confirmImport(onNavigateBack) },
+                    onClick = { viewModel.confirmImport(onSuccess = onNavigateBack) },
                     enabled = !state.isImporting,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -337,7 +430,7 @@ fun BatchImportScreen(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
-                        Text("Valider et générer ${state.candidates.size} carte(s)")
+                        Text("Valider et importer (${state.candidates.size} ligne(s))")
                     }
                 }
             } else {

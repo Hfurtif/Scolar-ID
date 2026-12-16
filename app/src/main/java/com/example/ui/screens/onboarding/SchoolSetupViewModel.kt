@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -188,7 +189,7 @@ class SchoolSetupViewModel(
             profile.cityAddress.isBlank() -> "Veuillez indiquer la ville et l'adresse de l'école."
             profile.phones.isBlank() -> "Veuillez saisir au moins un numéro de téléphone."
             profile.directorName.isBlank() -> "Veuillez indiquer le nom du directeur ou de la directrice."
-            profile.academicYear.isBlank() -> "Veuillez renseigner l'année scolaire en cours (ex. 2026-2027)."
+            profile.academicYear.isBlank() -> "Veuillez renseigner l'année scolaire en cours (ex. ${AcademicYearDefaults.currentAcademicYear()})."
             classes.isEmpty() -> "Veuillez créer au moins une classe avant de continuer."
             else -> null
         }
@@ -222,9 +223,9 @@ class SchoolSetupViewModel(
         }
     }
 
-    fun logout() {
+    fun logout(clearLocalData: Boolean = false) {
         viewModelScope.launch {
-            repository.logout()
+            repository.logout(clearLocalData)
         }
     }
 
@@ -238,7 +239,7 @@ class SchoolSetupViewModel(
             lastName = "KOUASSI",
             firstName = "Amina",
             birthDateAndPlace = "14/05/2009 à Lyon",
-            matricule = "${profile.matriculePrefix.ifBlank { "EL-2026-" }}0001",
+            matricule = "${profile.matriculePrefix.ifBlank { AcademicYearDefaults.defaultMatriculePrefix() }}0001",
             parentContact = "+33 6 12 34 56 78",
             photoPath = null
         )

@@ -1,6 +1,15 @@
 package com.example.data.model
 
 /**
+ * Action à appliquer lorsqu'un élève importé correspond déjà à un élève existant
+ * (même Nom + Prénom + Date/Lieu de naissance).
+ */
+enum class ExistingStudentAction {
+    IGNORE,
+    UPDATE
+}
+
+/**
  * Ligne extraite lors de l'import collectif (PDF, Excel .xlsx ou CSV)
  * pour vérification et correction avant enregistrement définitif.
  */
@@ -12,7 +21,10 @@ data class ImportCandidate(
     val matricule: String,
     val parentContact: String,
     val isDuplicateInBatch: Boolean = false,
-    val isDuplicateInSchool: Boolean = false
+    val isDuplicateInSchool: Boolean = false,
+    val existingStudentId: String? = null,
+    val existingMatricule: String? = null,
+    val existingAction: ExistingStudentAction = ExistingStudentAction.IGNORE
 ) {
     val missingFields: List<String>
         get() = buildList {
@@ -23,8 +35,17 @@ data class ImportCandidate(
             if (parentContact.isBlank()) add("Contact parents")
         }
 
+    val isIncomplete: Boolean
+        get() = missingFields.isNotEmpty()
+
+    val isExistingIdentityMatch: Boolean
+        get() = !existingStudentId.isNullOrBlank()
+
+    val hasBlockingDuplicates: Boolean
+        get() = isDuplicateInBatch || (isDuplicateInSchool && !isExistingIdentityMatch)
+
     val hasIssues: Boolean
-        get() = missingFields.isNotEmpty() || isDuplicateInBatch || isDuplicateInSchool
+        get() = missingFields.isNotEmpty() || isDuplicateInBatch || isDuplicateInSchool || isExistingIdentityMatch
 }
 
 data class ClassroomSummary(
@@ -45,7 +66,20 @@ enum class DriveSyncStatus(val label: String) {
     SYNCED("Synchronisé"),
     PENDING("En attente de synchronisation"),
     SYNCING("Synchronisation avec Drive..."),
-    NEEDS_REAUTH("Autorisation Drive requise")
+    NEEDS_REAUTH("Autorisation Drive requise"),
+    QUOTA_EXCEEDED("Quota Google Drive atteint"),
+    CONFLICT("Conflit de synchronisation détecté")
+}
+
+data class DriveSyncConflict(
+    val schoolId: String,
+    val localUpdatedAt: Long,
+    val remoteUpdatedAt: Long
+)
+
+enum class SyncConflictResolution {
+    KEEP_LOCAL_OVERWRITE_DRIVE,
+    LOAD_DRIVE_OVERWRITE_LOCAL
 }
 
 data class DriveSyncUiState(
@@ -54,7 +88,8 @@ data class DriveSyncUiState(
     val pendingUploadsCount: Int = 0,
     val lastSyncedAt: Long = 0L,
     val accountEmail: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val conflict: DriveSyncConflict? = null
 )
 
 data class GoogleUserSession(

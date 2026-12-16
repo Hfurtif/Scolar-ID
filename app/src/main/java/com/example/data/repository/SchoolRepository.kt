@@ -4,15 +4,19 @@ import android.net.Uri
 import com.example.data.local.MediaStorageManager
 import com.example.data.local.ScolarIdDao
 import com.example.data.local.SessionManager
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.ClassroomSummary
 import com.example.data.model.DashboardStats
 import com.example.data.model.DriveSyncUiState
+import com.example.data.model.ExistingStudentAction
 import com.example.data.model.GoogleUserSession
 import com.example.data.model.ImportCandidate
+import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.SyncConflictResolution
 import com.example.data.remote.DriveFolderHierarchy
 import com.example.data.remote.DriveSyncManager
 import com.example.data.remote.GoogleSignInAccountInfo
@@ -20,6 +24,7 @@ import com.example.data.remote.PendingUploadTypes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.firstOrNull
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -88,7 +93,24 @@ class SchoolRepository(
         )
     }
 
-    suspend fun logout() {
+    suspend fun resolveDriveConflict(
+        schoolId: String,
+        resolution: SyncConflictResolution,
+        explicitAccessToken: String? = null
+    ): Result<Unit> {
+        return driveSyncManager.resolveConflict(
+            schoolId = schoolId,
+            resolution = resolution,
+            explicitAccessToken = explicitAccessToken
+        )
+    }
+
+    suspend fun logout(clearLocalData: Boolean = false) {
+        val activeId = sessionManager.currentSchoolId.firstOrNull()
+        if (clearLocalData && !activeId.isNullOrBlank()) {
+            dao.wipeLocalSchoolData(activeId)
+            mediaStorage.deleteSchoolDirectory(activeId)
+        }
         driveSyncManager.authHelper.signOut()
         sessionManager.clearSession()
     }
@@ -257,9 +279,25 @@ class SchoolRepository(
             return Result.failure(SecurityException("Accès refusé à cette classe."))
         }
         val students = dao.getStudentsByClassroom(schoolId, classroom.id)
-        students.forEach {
-            mediaStorage.deleteFileIfOwned(it.photoPath)
-            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.STUDENT_PHOTO, it.id)
+        students.forEach { st ->
+            mediaStorage.deleteFileIfOwned(st.photoPath)
+            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.STUDENT_PHOTO, st.id)
+            if (!st.drivePhotoFileId.isNullOrBlank()) {
+                dao.upsertPendingDeletion(
+                    PendingDriveDeletionEntity(
+                        schoolId = schoolId,
+                        driveFileId = st.drivePhotoFileId
+                    )
+                )
+            }
+        }
+        if (!classroom.driveSnapshotFileId.isNullOrBlank()) {
+            dao.upsertPendingDeletion(
+                PendingDriveDeletionEntity(
+                    schoolId = schoolId,
+                    driveFileId = classroom.driveSnapshotFileId
+                )
+            )
         }
         dao.deleteStudentsByClassroom(schoolId, classroom.id)
         dao.deleteClassroom(classroom)
@@ -276,6 +314,9 @@ class SchoolRepository(
     fun observeAllStudents(schoolId: String): Flow<List<StudentEntity>> =
         dao.observeStudentsBySchool(schoolId)
 
+    suspend fun getAllStudentsList(schoolId: String): List<StudentEntity> =
+        dao.getStudentsBySchool(schoolId)
+
     suspend fun getStudentById(schoolId: String, studentId: String): StudentEntity? =
         dao.getStudentById(schoolId, studentId)
 
@@ -283,11 +324,11 @@ class SchoolRepository(
         dao.getAllMatricules(schoolId).map { it.trim().uppercase(Locale.ROOT) }.toSet()
 
     /**
-     * Génère un matricule unique avec le préfixe configuré par l'école (ex. EL-2026-0001).
+     * Génère un matricule unique avec le préfixe configuré par l'école (calculé selon l'année en cours).
      */
     suspend fun generateNextMatricule(schoolId: String, customPrefix: String? = null): String {
         val profile = dao.getSchoolProfile(schoolId)
-        val prefix = (customPrefix ?: profile?.matriculePrefix ?: "EL-2026-").trim()
+        val prefix = (customPrefix ?: profile?.matriculePrefix ?: AcademicYearDefaults.defaultMatriculePrefix()).trim()
         val existing = getAllExistingMatricules(schoolId)
         var counter = existing.size + 1
         while (true) {
@@ -306,10 +347,8 @@ class SchoolRepository(
         val cleanMatricule = student.matricule.trim().uppercase(Locale.ROOT)
         val cleanParent = student.parentContact.trim()
 
-        if (cleanLast.isBlank() || cleanFirst.isBlank() || cleanBirth.isBlank() ||
-            cleanMatricule.isBlank() || cleanParent.isBlank()
-        ) {
-            return Result.failure(IllegalArgumentException("Tous les champs obligatoires de l'élève doivent être remplis."))
+        if ((cleanLast.isBlank() && cleanFirst.isBlank()) || cleanMatricule.isBlank()) {
+            return Result.failure(IllegalArgumentException("Veuillez renseigner au minimum le nom (ou prénom) et le matricule de l'élève."))
         }
 
         val existing = if (student.id.isNotBlank()) {
@@ -368,6 +407,14 @@ class SchoolRepository(
         if (student.schoolId == schoolId) {
             mediaStorage.deleteFileIfOwned(student.photoPath)
             dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.STUDENT_PHOTO, student.id)
+            if (!student.drivePhotoFileId.isNullOrBlank()) {
+                dao.upsertPendingDeletion(
+                    PendingDriveDeletionEntity(
+                        schoolId = schoolId,
+                        driveFileId = student.drivePhotoFileId
+                    )
+                )
+            }
             dao.deleteStudent(schoolId, student.id)
             dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
             driveSyncManager.triggerBackgroundSync(schoolId)
@@ -382,30 +429,78 @@ class SchoolRepository(
         if (candidates.isEmpty()) {
             return Result.failure(IllegalArgumentException("Aucun élève à importer."))
         }
+
+        val profile = dao.getSchoolProfile(schoolId)
+        val prefix = (profile?.matriculePrefix ?: AcademicYearDefaults.defaultMatriculePrefix()).trim()
         val existingMatricules = getAllExistingMatricules(schoolId).toMutableSet()
         val batchSeen = mutableSetOf<String>()
-        val entities = mutableListOf<StudentEntity>()
+        val toInsert = mutableListOf<StudentEntity>()
+        val toUpdate = mutableListOf<StudentEntity>()
         val now = System.currentTimeMillis()
+        var autoCounter = existingMatricules.size + 1
 
         for (candidate in candidates) {
-            val mat = candidate.matricule.trim().uppercase(Locale.ROOT)
-            if (candidate.lastName.isBlank() || candidate.firstName.isBlank() ||
-                candidate.birthDateAndPlace.isBlank() || mat.isBlank() ||
-                candidate.parentContact.isBlank()
-            ) {
-                return Result.failure(IllegalArgumentException("Certaines lignes ont encore des champs manquants."))
+            val cleanLast = candidate.lastName.trim().uppercase(Locale.FRENCH)
+            val cleanFirst = candidate.firstName.trim()
+            if (cleanLast.isBlank() && cleanFirst.isBlank()) {
+                return Result.failure(IllegalArgumentException("Certaines lignes n'ont ni nom ni prénom."))
             }
-            if (!batchSeen.add(mat) || existingMatricules.contains(mat)) {
-                return Result.failure(IllegalStateException("Doublon détecté sur le matricule « $mat »."))
+
+            // Élève déjà présent (même Nom + Prénom + Date de naissance)
+            val existingId = candidate.existingStudentId
+            if (!existingId.isNullOrBlank()) {
+                if (candidate.existingAction == ExistingStudentAction.IGNORE) {
+                    continue
+                }
+                val current = dao.getStudentById(schoolId, existingId)
+                if (current != null) {
+                    val requestedMat = candidate.matricule.trim().uppercase(Locale.ROOT)
+                    val targetMat = if (requestedMat.isNotBlank()) requestedMat else current.matricule
+                    if (!targetMat.equals(current.matricule, ignoreCase = true) &&
+                        existingMatricules.contains(targetMat)
+                    ) {
+                        return Result.failure(IllegalStateException("Doublon sur le matricule « $targetMat »."))
+                    }
+                    if (!batchSeen.add(targetMat)) {
+                        return Result.failure(IllegalStateException("Doublon dans le fichier sur le matricule « $targetMat »."))
+                    }
+                    existingMatricules.add(targetMat)
+                    toUpdate.add(
+                        current.copy(
+                            classroomId = classroomId,
+                            lastName = cleanLast.ifBlank { current.lastName },
+                            firstName = cleanFirst.ifBlank { current.firstName },
+                            birthDateAndPlace = candidate.birthDateAndPlace.trim().ifBlank { current.birthDateAndPlace },
+                            matricule = targetMat,
+                            parentContact = candidate.parentContact.trim().ifBlank { current.parentContact },
+                            updatedAt = now
+                        )
+                    )
+                    continue
+                }
             }
+
+            var mat = candidate.matricule.trim().uppercase(Locale.ROOT)
+            if (mat.isBlank()) {
+                do {
+                    mat = "$prefix${String.format(Locale.ROOT, "%04d", autoCounter)}"
+                    autoCounter++
+                } while (existingMatricules.contains(mat) || batchSeen.contains(mat))
+            } else {
+                if (!batchSeen.add(mat) || existingMatricules.contains(mat)) {
+                    return Result.failure(IllegalStateException("Doublon détecté sur le matricule « $mat »."))
+                }
+            }
+            batchSeen.add(mat)
             existingMatricules.add(mat)
-            entities.add(
+
+            toInsert.add(
                 StudentEntity(
                     id = UUID.randomUUID().toString(),
                     schoolId = schoolId,
                     classroomId = classroomId,
-                    lastName = candidate.lastName.trim().uppercase(Locale.FRENCH),
-                    firstName = candidate.firstName.trim(),
+                    lastName = cleanLast,
+                    firstName = cleanFirst,
                     birthDateAndPlace = candidate.birthDateAndPlace.trim(),
                     matricule = mat,
                     parentContact = candidate.parentContact.trim(),
@@ -415,10 +510,15 @@ class SchoolRepository(
             )
         }
 
-        dao.insertStudents(entities)
-        dao.markProfilePendingSync(schoolId, true, now)
-        driveSyncManager.triggerBackgroundSync(schoolId)
-        return Result.success(entities.size)
+        if (toInsert.isNotEmpty()) dao.insertStudents(toInsert)
+        toUpdate.forEach { dao.updateStudent(it) }
+
+        val processedCount = toInsert.size + toUpdate.size
+        if (processedCount > 0) {
+            dao.markProfilePendingSync(schoolId, true, now)
+            driveSyncManager.triggerBackgroundSync(schoolId)
+        }
+        return Result.success(processedCount)
     }
 
     /**
@@ -510,10 +610,8 @@ class SchoolRepository(
 
         for ((displayName, uri) in filesWithNames) {
             val baseName = displayName.substringBeforeLast('.').trim().uppercase(Locale.ROOT)
+            // Association stricte : le nom du fichier (sans extension) doit être exactement égal au matricule
             val student = byMatricule[baseName]
-                ?: classStudents.firstOrNull {
-                    baseName.contains(it.matricule.trim().uppercase(Locale.ROOT))
-                }
             if (student == null) {
                 unmatched.add(displayName)
                 continue

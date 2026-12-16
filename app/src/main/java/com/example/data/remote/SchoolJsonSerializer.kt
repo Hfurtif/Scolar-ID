@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
@@ -114,8 +115,8 @@ object SchoolJsonSerializer {
                 directorName = schoolObj.optString("directorName"),
                 directorTitle = schoolObj.optString("directorTitle").ifBlank { "Le Directeur / La Directrice" },
                 signaturePath = null,
-                academicYear = schoolObj.optString("academicYear").ifBlank { "2026-2027" },
-                matriculePrefix = schoolObj.optString("matriculePrefix").ifBlank { "EL-2026-" },
+                academicYear = schoolObj.optString("academicYear").ifBlank { AcademicYearDefaults.currentAcademicYear() },
+                matriculePrefix = schoolObj.optString("matriculePrefix").ifBlank { AcademicYearDefaults.defaultMatriculePrefix() },
                 cardTemplate = schoolObj.optString("cardTemplate").ifBlank { CardTemplateType.CLASSIC.name },
                 primaryColorHex = schoolObj.optString("primaryColorHex").ifBlank { "#0F2744" },
                 accentColorHex = schoolObj.optString("accentColorHex").ifBlank { "#D4AF37" },
@@ -126,6 +127,7 @@ object SchoolJsonSerializer {
                 driveSignatureFileId = schoolObj.optNullableString("driveSignatureFileId"),
                 pendingSync = false,
                 lastSyncedAt = System.currentTimeMillis(),
+                lastRemoteUpdatedAt = backupUpdatedAt.coerceAtLeast(schoolObj.optLong("updatedAt", 0L)),
                 updatedAt = schoolObj.optLong("updatedAt", backupUpdatedAt)
             )
 

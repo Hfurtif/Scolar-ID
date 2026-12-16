@@ -3,7 +3,9 @@ package com.example.domain.importer
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.data.model.ExistingStudentAction
 import com.example.data.model.ImportCandidate
+import com.example.data.model.StudentEntity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -15,9 +17,15 @@ import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.math.BigDecimal
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import kotlin.math.floor
 
 /**
  * Parseur multi-formats (PDF, Excel .xlsx, CSV) pour l'import collectif des listes d'élèves.
@@ -28,9 +36,23 @@ class StudentImportParser(private val context: Context) {
         runCatching { PDFBoxResourceLoader.init(context.applicationContext) }
     }
 
+    private data class ExcelStyles(
+        val customNumFmts: Map<Int, String> = emptyMap(),
+        val xfNumFmtIds: List<Int> = emptyList()
+    ) {
+        fun formatCodeForStyle(styleIndex: Int?): Pair<Int?, String?> {
+            if (styleIndex == null || styleIndex < 0 || styleIndex >= xfNumFmtIds.size) {
+                return null to null
+            }
+            val numFmtId = xfNumFmtIds[styleIndex]
+            return numFmtId to customNumFmts[numFmtId]
+        }
+    }
+
     suspend fun parseUri(
         uri: Uri,
-        existingSchoolMatricules: Set<String>
+        existingSchoolMatricules: Set<String>,
+        existingStudents: List<StudentEntity> = emptyList()
     ): Result<List<ImportCandidate>> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = queryDisplayName(uri).lowercase(Locale.ROOT)
@@ -51,7 +73,6 @@ class StudentImportParser(private val context: Context) {
                         ?: error("Impossible de lire le fichier CSV.")
                 }
                 else -> {
-                    // Fallback : tenter CSV puis XLSX
                     val bytes = context.contentResolver.openInputStream(uri)?.readBytes()
                         ?: error("Impossible de lire le fichier sélectionné.")
                     if (bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
@@ -66,16 +87,24 @@ class StudentImportParser(private val context: Context) {
 
             val candidates = mapRowsToCandidates(rows)
             if (candidates.isEmpty()) {
-                error("Aucune ligne d'élève exploitable n'a été trouvée dans ce fichier. Vérifiez que le document contient bien du texte (et non une image scannée) avec les colonnes : Nom, Prénom, Date et lieu de naissance, Matricule, Contact.")
+                error("Aucune ligne d'élève exploitable n'a été trouvée dans ce fichier. Vérifiez que le document contient bien du texte (et non une image scannée) avec les colonnes : Nom / Nom et Prénoms, Date et lieu de naissance, Matricule, Contact.")
             }
-            revalidateCandidates(candidates, existingSchoolMatricules)
+            revalidateCandidates(candidates, existingSchoolMatricules, existingStudents)
         }
     }
 
     fun revalidateCandidates(
         candidates: List<ImportCandidate>,
-        existingSchoolMatricules: Set<String>
+        existingSchoolMatricules: Set<String>,
+        existingStudents: List<StudentEntity> = emptyList()
     ): List<ImportCandidate> {
+        val byIdentity = existingStudents
+            .mapNotNull { st ->
+                val key = identityKey(st.lastName, st.firstName, st.birthDateAndPlace)
+                if (key != null) key to st else null
+            }
+            .toMap()
+
         val counts = candidates
             .map { it.matricule.trim().uppercase(Locale.ROOT) }
             .filter { it.isNotBlank() }
@@ -84,13 +113,42 @@ class StudentImportParser(private val context: Context) {
 
         return candidates.map { item ->
             val mat = item.matricule.trim().uppercase(Locale.ROOT)
+            val idKey = identityKey(item.lastName, item.firstName, item.birthDateAndPlace)
+            val matchedExisting = if (idKey != null) byIdentity[idKey] else null
+
             val dupBatch = mat.isNotBlank() && (counts[mat] ?: 0) > 1
-            val dupSchool = mat.isNotBlank() && existingSchoolMatricules.contains(mat)
+            val matchesDifferentMatricule = matchedExisting != null &&
+                mat.isNotBlank() &&
+                !mat.equals(matchedExisting.matricule.trim(), ignoreCase = true)
+            val dupSchool = mat.isNotBlank() &&
+                existingSchoolMatricules.contains(mat) &&
+                (matchedExisting == null || matchesDifferentMatricule)
+
             item.copy(
                 isDuplicateInBatch = dupBatch,
-                isDuplicateInSchool = dupSchool
+                isDuplicateInSchool = dupSchool,
+                existingStudentId = matchedExisting?.id,
+                existingMatricule = matchedExisting?.matricule,
+                existingAction = if (matchedExisting != null) item.existingAction else ExistingStudentAction.IGNORE
             )
         }
+    }
+
+    private fun identityKey(lastName: String, firstName: String, birthDateAndPlace: String): String? {
+        val l = normalizeIdentityToken(lastName)
+        val f = normalizeIdentityToken(firstName)
+        val b = normalizeIdentityToken(birthDateAndPlace)
+        if (l.isBlank() || f.isBlank() || b.isBlank()) return null
+        return "$l|$f|$b"
+    }
+
+    private fun normalizeIdentityToken(raw: String): String {
+        val withoutAccents = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return withoutAccents
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun parsePdfRows(stream: InputStream): List<List<String>> {
@@ -112,9 +170,8 @@ class StudentImportParser(private val context: Context) {
                 line.contains(Regex("\\s{2,}")) -> line.split(Regex("\\s{2,}")).map { it.trim() }
                 line.count { it == ',' } >= 3 -> splitCsvLine(line, ',')
                 else -> {
-                    // Ligne simple séparée par espaces si >= 4 tokens
                     val tokens = line.split(Regex("\\s+"))
-                    if (tokens.size >= 4) tokens else null
+                    if (tokens.size >= 3) tokens else null
                 }
             }
             cols?.takeIf { it.any { cell -> cell.isNotBlank() } }
@@ -172,6 +229,7 @@ class StudentImportParser(private val context: Context) {
             while (entry != null) {
                 if (!entry.isDirectory && (
                         entry.name == "xl/sharedStrings.xml" ||
+                            entry.name == "xl/styles.xml" ||
                             entry.name.startsWith("xl/worksheets/sheet")
                         )
                 ) {
@@ -183,11 +241,45 @@ class StudentImportParser(private val context: Context) {
         }
 
         val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
+        val styles = entries["xl/styles.xml"]?.let { parseStylesXml(it) } ?: ExcelStyles()
         val sheetBytes = entries["xl/worksheets/sheet1.xml"]
             ?: entries.entries.firstOrNull { it.key.startsWith("xl/worksheets/sheet") }?.value
             ?: error("Feuille Excel introuvable dans le fichier .xlsx.")
 
-        return parseWorksheetXml(sheetBytes, sharedStrings)
+        return parseWorksheetXml(sheetBytes, sharedStrings, styles)
+    }
+
+    private fun parseStylesXml(bytes: ByteArray): ExcelStyles {
+        val customNumFmts = mutableMapOf<Int, String>()
+        val xfNumFmtIds = mutableListOf<Int>()
+        val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
+            setInput(ByteArrayInputStream(bytes), "UTF-8")
+        }
+        var inCellXfs = false
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name) {
+                    "numFmt" -> {
+                        val id = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull()
+                        val code = parser.getAttributeValue(null, "formatCode").orEmpty()
+                        if (id != null && code.isNotBlank()) {
+                            customNumFmts[id] = code
+                        }
+                    }
+                    "cellXfs" -> inCellXfs = true
+                    "xf" -> if (inCellXfs) {
+                        val numFmtId = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull() ?: 0
+                        xfNumFmtIds.add(numFmtId)
+                    }
+                }
+                XmlPullParser.END_TAG -> if (parser.name == "cellXfs") {
+                    inCellXfs = false
+                }
+            }
+            event = parser.next()
+        }
+        return ExcelStyles(customNumFmts = customNumFmts, xfNumFmtIds = xfNumFmtIds)
     }
 
     private fun parseSharedStrings(bytes: ByteArray): List<String> {
@@ -222,7 +314,11 @@ class StudentImportParser(private val context: Context) {
         return list
     }
 
-    private fun parseWorksheetXml(bytes: ByteArray, sharedStrings: List<String>): List<List<String>> {
+    private fun parseWorksheetXml(
+        bytes: ByteArray,
+        sharedStrings: List<String>,
+        styles: ExcelStyles
+    ): List<List<String>> {
         val rows = mutableListOf<List<String>>()
         val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
             setInput(ByteArrayInputStream(bytes), "UTF-8")
@@ -230,6 +326,7 @@ class StudentImportParser(private val context: Context) {
         var currentRow = mutableMapOf<Int, String>()
         var currentColIdx = 0
         var currentType = ""
+        var currentStyleIdx: Int? = null
         var inValue = false
         var inInlineText = false
         val textBuf = StringBuilder()
@@ -243,6 +340,7 @@ class StudentImportParser(private val context: Context) {
                         val ref = parser.getAttributeValue(null, "r")
                         currentColIdx = if (!ref.isNullOrBlank()) columnRefToIndex(ref) else currentRow.size
                         currentType = parser.getAttributeValue(null, "t").orEmpty()
+                        currentStyleIdx = parser.getAttributeValue(null, "s")?.toIntOrNull()
                         textBuf.clear()
                     }
                     "v" -> inValue = true
@@ -256,7 +354,8 @@ class StudentImportParser(private val context: Context) {
                         val raw = textBuf.toString().trim()
                         val value = when (currentType) {
                             "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
-                            else -> raw
+                            "inlineStr", "str", "b", "e" -> raw
+                            else -> formatExcelNumericCell(raw, styles.formatCodeForStyle(currentStyleIdx))
                         }
                         currentRow[currentColIdx] = value
                     }
@@ -276,6 +375,86 @@ class StudentImportParser(private val context: Context) {
         return rows
     }
 
+    private fun formatExcelNumericCell(raw: String, styleInfo: Pair<Int?, String?>): String {
+        if (raw.isBlank()) return ""
+        val numericVal = raw.toDoubleOrNull() ?: return raw
+        val (numFmtId, formatCode) = styleInfo
+
+        if (isExcelDateFormat(numFmtId, formatCode)) {
+            excelSerialToDateString(numericVal)?.let { return it }
+        }
+
+        // Convertit sans notation scientifique (ex. 6.12345678E8 -> "612345678") et supprime ".0"
+        val plain = runCatching {
+            BigDecimal(raw).stripTrailingZeros().toPlainString()
+        }.getOrElse { raw }
+
+        // Préserve les zéros initiaux lorsque la cellule utilise un format personnalisé à zéros (ex. "0000000000")
+        if (!formatCode.isNullOrBlank() && plain.all { it.isDigit() }) {
+            val cleanedFormat = stripExcelFormatDecorations(formatCode)
+            val zeroCount = cleanedFormat.count { it == '0' }
+            if (zeroCount > plain.length && cleanedFormat.none { it == '.' || it == ',' || it == '#' }) {
+                return plain.padStart(zeroCount, '0')
+            }
+        }
+        return plain
+    }
+
+    private fun isExcelDateFormat(numFmtId: Int?, formatCode: String?): Boolean {
+        if (numFmtId != null) {
+            if (numFmtId in 14..22 || numFmtId in 27..36 || numFmtId in 45..47 || numFmtId in 50..58) {
+                return true
+            }
+        }
+        if (formatCode.isNullOrBlank()) return false
+        val stripped = stripExcelFormatDecorations(formatCode).lowercase(Locale.ROOT)
+        if (stripped.contains('#') || stripped.contains('0')) return false
+        val hasDayOrYear = stripped.contains('d') || stripped.contains('j') || stripped.contains('y') || stripped.contains('a')
+        return hasDayOrYear && (stripped.contains('/') || stripped.contains('-') || stripped.contains('.'))
+    }
+
+    private fun stripExcelFormatDecorations(formatCode: String): String {
+        return formatCode
+            .replace(Regex("\\[[^\\]]*]"), "")
+            .replace(Regex("\"[^\"]*\""), "")
+    }
+
+    private fun excelSerialToDateString(serial: Double): String? {
+        val wholeDays = floor(serial).toInt()
+        if (wholeDays !in 1..100000) return null
+        // Système 1900 Excel : 1 = 01/01/1900, avec bug année bissextile 1900 (jour 60 = 29/02/1900 inexistant)
+        val adjustedDays = if (wholeDays > 59) wholeDays - 1 else wholeDays
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(1899, Calendar.DECEMBER, 31, 0, 0, 0)
+            add(Calendar.DAY_OF_YEAR, adjustedDays)
+        }
+        val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return sdf.format(cal.time)
+    }
+
+    private fun maybeConvertBirthSerial(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.contains('/') || trimmed.contains('-') || trimmed.any { it.isLetter() }) return trimmed
+        val asDouble = trimmed.toDoubleOrNull() ?: return trimmed
+        if (asDouble in 1000.0..80000.0) {
+            return excelSerialToDateString(asDouble) ?: trimmed
+        }
+        return trimmed
+    }
+
+    private fun maybeNormalizePhoneCell(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.contains('E', ignoreCase = true) && trimmed.replace(Regex("[+\\-.0-9eE]"), "").isEmpty()) {
+            return runCatching { BigDecimal(trimmed).stripTrailingZeros().toPlainString() }.getOrElse { trimmed }
+        }
+        return trimmed
+    }
+
     private fun columnRefToIndex(ref: String): Int {
         val letters = ref.takeWhile { it.isLetter() }.uppercase(Locale.ROOT)
         var col = 0
@@ -288,8 +467,8 @@ class StudentImportParser(private val context: Context) {
     private fun mapRowsToCandidates(rows: List<List<String>>): List<ImportCandidate> {
         if (rows.isEmpty()) return emptyList()
 
-        // Rechercher une ligne d'en-tête dans les 3 premières lignes
         var headerRowIndex = -1
+        var colFullName = -1
         var colLastName = -1
         var colFirstName = -1
         var colBirthCombined = -1
@@ -303,12 +482,15 @@ class StudentImportParser(private val context: Context) {
             val normalized = row.map { normalizeHeader(it) }
             val hasNameHeader = normalized.any { it.contains("nom") || it.contains("eleve") }
             val hasOtherHeader = normalized.any {
-                it.contains("prenom") || it.contains("matricule") || it.contains("naissance") || it.contains("parent") || it.contains("contact") || it.contains("tel")
+                it.contains("prenom") || it.contains("matricule") || it.contains("naissance") ||
+                    it.contains("parent") || it.contains("contact") || it.contains("tel") ||
+                    it.contains("nom complet")
             }
-            if (hasNameHeader && hasOtherHeader) {
+            if (hasNameHeader && (hasOtherHeader || normalized.count { it.isNotBlank() } >= 2)) {
                 headerRowIndex = i
                 normalized.forEachIndexed { idx, h ->
                     when {
+                        isCombinedNameHeader(h) -> colFullName = idx
                         h.contains("prenom") -> colFirstName = idx
                         h == "nom" || h.contains("nom de famille") || h == "noms" -> colLastName = idx
                         h.contains("date") && h.contains("lieu") -> colBirthCombined = idx
@@ -320,8 +502,13 @@ class StudentImportParser(private val context: Context) {
                         h.contains("parent") || h.contains("contact") || h.contains("tel") || h.contains("phone") -> colParentContact = idx
                     }
                 }
-                if (colLastName == -1) {
+                if (colLastName == -1 && colFullName == -1) {
                     colLastName = normalized.indexOfFirst { it.contains("nom") && !it.contains("prenom") }
+                }
+                // Si une colonne "Nom et Prénoms" existe ET aucune colonne séparée Prénom n'est trouvée
+                if (colFullName >= 0 && colFirstName >= 0 && colLastName == -1) {
+                    // Cas où un seul libellé contient les deux mots
+                    if (colFullName == colFirstName) colFirstName = -1
                 }
                 break
             }
@@ -339,35 +526,41 @@ class StudentImportParser(private val context: Context) {
             val contact: String
 
             if (headerRowIndex >= 0) {
-                lastName = cleaned.getOrElse(colLastName) { "" }
-                firstName = cleaned.getOrElse(colFirstName) { "" }
+                if (colFullName >= 0 && (colLastName == -1 || colFirstName == -1)) {
+                    val split = splitFullName(cleaned.getOrElse(colFullName) { "" })
+                    lastName = if (colLastName >= 0) cleaned.getOrElse(colLastName) { split.first } else split.first
+                    firstName = if (colFirstName >= 0) cleaned.getOrElse(colFirstName) { split.second } else split.second
+                } else {
+                    lastName = cleaned.getOrElse(colLastName) { "" }
+                    firstName = cleaned.getOrElse(colFirstName) { "" }
+                }
                 birth = when {
-                    colBirthCombined >= 0 -> cleaned.getOrElse(colBirthCombined) { "" }
+                    colBirthCombined >= 0 -> maybeConvertBirthSerial(cleaned.getOrElse(colBirthCombined) { "" })
                     colBirthDate >= 0 && colBirthPlace >= 0 -> {
-                        val d = cleaned.getOrElse(colBirthDate) { "" }
+                        val d = maybeConvertBirthSerial(cleaned.getOrElse(colBirthDate) { "" })
                         val p = cleaned.getOrElse(colBirthPlace) { "" }
                         when {
                             d.isNotBlank() && p.isNotBlank() -> "$d à $p"
                             else -> d.ifBlank { p }
                         }
                     }
-                    colBirthDate >= 0 -> cleaned.getOrElse(colBirthDate) { "" }
+                    colBirthDate >= 0 -> maybeConvertBirthSerial(cleaned.getOrElse(colBirthDate) { "" })
+                    colBirthPlace >= 0 -> cleaned.getOrElse(colBirthPlace) { "" }
                     else -> ""
                 }
                 matricule = cleaned.getOrElse(colMatricule) { "" }
-                contact = cleaned.getOrElse(colParentContact) { "" }
+                contact = maybeNormalizePhoneCell(cleaned.getOrElse(colParentContact) { "" })
             } else {
-                // Sans en-tête : ignorer une éventuelle colonne de numéro de ligne ("1", "2"...)
-                val effective = if (cleaned.size >= 6 && cleaned.first().all { it.isDigit() }) {
+                val effective = if (cleaned.size >= 5 && cleaned.first().all { it.isDigit() } && cleaned.first().length <= 4) {
                     cleaned.drop(1)
                 } else {
                     cleaned
                 }
                 lastName = effective.getOrElse(0) { "" }
                 firstName = effective.getOrElse(1) { "" }
-                birth = effective.getOrElse(2) { "" }
+                birth = maybeConvertBirthSerial(effective.getOrElse(2) { "" })
                 matricule = effective.getOrElse(3) { "" }
-                contact = effective.getOrElse(4) { "" }
+                contact = maybeNormalizePhoneCell(effective.getOrElse(4) { "" })
             }
 
             if (lastName.isBlank() && firstName.isBlank() && matricule.isBlank()) {
@@ -385,14 +578,53 @@ class StudentImportParser(private val context: Context) {
         }
     }
 
+    private fun isCombinedNameHeader(h: String): Boolean {
+        return (h.contains("nom") && h.contains("prenom")) ||
+            h.contains("nom complet") ||
+            h == "eleve" ||
+            h == "eleves" ||
+            h == "nom et prenoms" ||
+            h == "noms et prenoms"
+    }
+
+    private fun splitFullName(full: String): Pair<String, String> {
+        val trimmed = full.trim().replace(Regex("\\s+"), " ")
+        if (trimmed.isBlank()) return "" to ""
+        if (trimmed.contains(',')) {
+            val parts = trimmed.split(',', limit = 2)
+            return parts[0].trim() to parts.getOrElse(1) { "" }.trim()
+        }
+        val tokens = trimmed.split(' ').filter { it.isNotBlank() }
+        if (tokens.size == 1) return tokens[0] to ""
+
+        // Si les premiers mots sont en MAJUSCULES suivis de mots en minuscules/mixtes (ex. "KOUASSI N'GUESSAN Jean Paul")
+        val leadingUpper = mutableListOf<String>()
+        var idx = 0
+        while (idx < tokens.size && isAllUpperWord(tokens[idx])) {
+            leadingUpper.add(tokens[idx])
+            idx++
+        }
+        if (leadingUpper.isNotEmpty() && idx < tokens.size) {
+            return leadingUpper.joinToString(" ") to tokens.drop(idx).joinToString(" ")
+        }
+
+        // Sinon : premier mot = NOM, reste = PRÉNOM(S)
+        return tokens.first() to tokens.drop(1).joinToString(" ")
+    }
+
+    private fun isAllUpperWord(token: String): Boolean {
+        val letters = token.filter { it.isLetter() }
+        return letters.isNotEmpty() && letters == letters.uppercase(Locale.FRENCH)
+    }
+
     private fun normalizeHeader(raw: String): String {
-        return raw.lowercase(Locale.FRENCH)
-            .replace("é", "e")
-            .replace("è", "e")
-            .replace("ê", "e")
-            .replace("à", "a")
-            .replace("ô", "o")
+        val withoutAccents = Normalizer.normalize(raw, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return withoutAccents
+            .lowercase(Locale.FRENCH)
+            .replace("&", " et ")
             .replace("°", "")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 
