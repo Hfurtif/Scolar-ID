@@ -187,7 +187,7 @@ fun TeacherBatchImportScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Colonnes acceptées : Nom et Prénoms (ou Nom ; Prénom) ; Date et lieu de naissance ; Fonction ; Matière(s) ; Matricule ; Téléphone ; Date de début. Les lignes incomplètes seront importées comme « carte incomplète ».",
+                        text = "Colonnes acceptées : Nom et Prénoms (ou Nom ; Prénom) ; Sexe (M/F) ; Date et lieu de naissance ; Fonction ; Matière(s) ; Matricule ; Téléphone ; Date de début. Les lignes incomplètes seront importées comme « carte incomplète ».",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -357,7 +357,7 @@ fun TeacherBatchImportScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "Tél. : ${item.parentContact.ifBlank { "Manquant" }}${if (item.startDate.isNotBlank()) " • Début : ${item.startDate}" else ""}",
+                                            text = "Tél. : ${item.parentContact.ifBlank { "Manquant" }} • Sexe : ${item.sex.ifBlank { "Non précisé" }}${if (item.startDate.isNotBlank()) " • Début : ${item.startDate}" else ""}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -368,6 +368,36 @@ fun TeacherBatchImportScreen(
                                     IconButton(onClick = { viewModel.removeCandidate(item.tempId) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "Retirer cette ligne", tint = MaterialTheme.colorScheme.error)
                                     }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "Sexe :",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                    FilterChip(
+                                        selected = item.sex == "M",
+                                        onClick = {
+                                            viewModel.updateCandidate(
+                                                item.copy(sex = if (item.sex == "M") "" else "M")
+                                            )
+                                        },
+                                        label = { Text("M (Masculin)") }
+                                    )
+                                    FilterChip(
+                                        selected = item.sex == "F",
+                                        onClick = {
+                                            viewModel.updateCandidate(
+                                                item.copy(sex = if (item.sex == "F") "" else "F")
+                                            )
+                                        },
+                                        label = { Text("F (Féminin)") }
+                                    )
                                 }
 
                                 if (item.isDuplicateInBatch) {
@@ -445,6 +475,7 @@ fun TeacherBatchImportScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditTeacherCandidateDialog(
     candidate: ImportCandidate,
@@ -453,6 +484,7 @@ private fun EditTeacherCandidateDialog(
 ) {
     var lastName by remember { mutableStateOf(candidate.lastName) }
     var firstName by remember { mutableStateOf(candidate.firstName) }
+    var sex by remember { mutableStateOf(candidate.sex) }
     var birth by remember { mutableStateOf(candidate.birthDateAndPlace) }
     var role by remember { mutableStateOf(candidate.role) }
     var subjects by remember { mutableStateOf(candidate.subjects) }
@@ -470,6 +502,25 @@ private fun EditTeacherCandidateDialog(
             ) {
                 OutlinedTextField(value = lastName, onValueChange = { lastName = it }, label = { Text("Nom") }, singleLine = true)
                 OutlinedTextField(value = firstName, onValueChange = { firstName = it }, label = { Text("Prénom") }, singleLine = true)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Sexe (optionnel)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = sex == "M",
+                            onClick = { sex = if (sex == "M") "" else "M" },
+                            label = { Text("Masculin (M)") }
+                        )
+                        FilterChip(
+                            selected = sex == "F",
+                            onClick = { sex = if (sex == "F") "" else "F" },
+                            label = { Text("Féminin (F)") }
+                        )
+                    }
+                }
                 OutlinedTextField(value = birth, onValueChange = { birth = it }, label = { Text("Date et lieu de naissance") }, singleLine = true)
                 OutlinedTextField(value = role, onValueChange = { role = it }, label = { Text("Fonction") }, singleLine = true)
                 OutlinedTextField(value = subjects, onValueChange = { subjects = it }, label = { Text("Matière(s)") }, singleLine = true)
@@ -485,6 +536,7 @@ private fun EditTeacherCandidateDialog(
                         candidate.copy(
                             lastName = lastName,
                             firstName = firstName,
+                            sex = sex,
                             birthDateAndPlace = birth,
                             role = role,
                             subjects = subjects,

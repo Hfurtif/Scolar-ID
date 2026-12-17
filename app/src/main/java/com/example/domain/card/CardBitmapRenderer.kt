@@ -44,7 +44,9 @@ class CardBitmapRenderer(private val context: Context) {
         val label: String,
         val value: String,
         val isMono: Boolean = false,
-        val isBold: Boolean = false
+        val isBold: Boolean = false,
+        val secondaryLabel: String? = null,
+        val secondaryValue: String? = null
     )
 
     private data class CardRenderSpec(
@@ -132,7 +134,14 @@ class CardBitmapRenderer(private val context: Context) {
                 CardField("PRÉNOM", student.firstName, isBold = true),
                 CardField("DATE ET LIEU DE NAISSANCE", student.birthDateAndPlace),
                 CardField("CLASSE", classroomName, isBold = true),
-                CardField("MATRICULE", student.matricule, isMono = true, isBold = true),
+                CardField(
+                    label = "MATRICULE",
+                    value = student.matricule,
+                    isMono = true,
+                    isBold = true,
+                    secondaryLabel = "SEXE",
+                    secondaryValue = student.sex
+                ),
                 CardField("CONTACT DES PARENTS", student.parentContact)
             ),
             rectoFieldsModern = listOf(
@@ -140,7 +149,14 @@ class CardBitmapRenderer(private val context: Context) {
                 CardField("Prénom", student.firstName, isBold = true),
                 CardField("Date et lieu de naissance", student.birthDateAndPlace),
                 CardField("Classe", classroomName, isBold = true),
-                CardField("Matricule", student.matricule, isMono = true, isBold = true),
+                CardField(
+                    label = "Matricule",
+                    value = student.matricule,
+                    isMono = true,
+                    isBold = true,
+                    secondaryLabel = "Sexe",
+                    secondaryValue = student.sex
+                ),
                 CardField("Contact des parents", student.parentContact)
             ),
             versoFields = listOf(
@@ -175,14 +191,28 @@ class CardBitmapRenderer(private val context: Context) {
                 CardField("PRÉNOM", teacher.firstName, isBold = true),
                 CardField("FONCTION", roleText, isBold = true),
                 CardField("MATIÈRE(S)", subjectsText),
-                CardField("MATRICULE", teacher.matricule, isMono = true, isBold = true)
+                CardField(
+                    label = "MATRICULE",
+                    value = teacher.matricule,
+                    isMono = true,
+                    isBold = true,
+                    secondaryLabel = "SEXE",
+                    secondaryValue = teacher.sex
+                )
             ),
             rectoFieldsModern = listOf(
                 CardField("Nom", upperLast, isBold = true),
                 CardField("Prénom", teacher.firstName, isBold = true),
                 CardField("Fonction", roleText, isBold = true),
                 CardField("Matière(s)", subjectsText),
-                CardField("Matricule", teacher.matricule, isMono = true, isBold = true)
+                CardField(
+                    label = "Matricule",
+                    value = teacher.matricule,
+                    isMono = true,
+                    isBold = true,
+                    secondaryLabel = "Sexe",
+                    secondaryValue = teacher.sex
+                )
             ),
             versoFields = listOf(
                 CardField("ANNÉE SCOLAIRE", school.academicYear, isBold = true),
@@ -312,17 +342,42 @@ class CardBitmapRenderer(private val context: Context) {
         val rowStep = if (fields.size <= 5) 66f else 55f
 
         fields.forEach { field ->
-            drawLabelValueRow(
-                canvas = canvas,
-                label = field.label,
-                value = field.value,
-                x = fieldX,
-                baselineY = curY,
-                maxWidth = fieldMaxW,
-                primaryColor = primary,
-                isMono = field.isMono,
-                isValueBold = field.isBold
-            )
+            if (!field.secondaryLabel.isNullOrBlank()) {
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.label,
+                    value = field.value,
+                    x = fieldX,
+                    baselineY = curY,
+                    maxWidth = fieldMaxW * 0.68f,
+                    primaryColor = primary,
+                    isMono = field.isMono,
+                    isValueBold = field.isBold
+                )
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.secondaryLabel,
+                    value = field.secondaryValue.orEmpty(),
+                    x = fieldX + fieldMaxW * 0.72f,
+                    baselineY = curY,
+                    maxWidth = fieldMaxW * 0.28f,
+                    primaryColor = primary,
+                    isMono = false,
+                    isValueBold = true
+                )
+            } else {
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.label,
+                    value = field.value,
+                    x = fieldX,
+                    baselineY = curY,
+                    maxWidth = fieldMaxW,
+                    primaryColor = primary,
+                    isMono = field.isMono,
+                    isValueBold = field.isBold
+                )
+            }
             curY += rowStep
         }
 
@@ -672,17 +727,42 @@ class CardBitmapRenderer(private val context: Context) {
         var fy = if (fields.size <= 5) infoCardRect.top + 46f else infoCardRect.top + 36f
         val step = if (fields.size <= 5) 74f else 64f
         fields.forEach { field ->
-            drawLabelValueRow(
-                canvas = canvas,
-                label = field.label,
-                value = field.value,
-                x = fx,
-                baselineY = fy,
-                maxWidth = fMaxW,
-                primaryColor = primary,
-                isMono = field.isMono,
-                isValueBold = field.isBold
-            )
+            if (!field.secondaryLabel.isNullOrBlank()) {
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.label,
+                    value = field.value,
+                    x = fx,
+                    baselineY = fy,
+                    maxWidth = fMaxW * 0.68f,
+                    primaryColor = primary,
+                    isMono = field.isMono,
+                    isValueBold = field.isBold
+                )
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.secondaryLabel,
+                    value = field.secondaryValue.orEmpty(),
+                    x = fx + fMaxW * 0.72f,
+                    baselineY = fy,
+                    maxWidth = fMaxW * 0.28f,
+                    primaryColor = primary,
+                    isMono = false,
+                    isValueBold = true
+                )
+            } else {
+                drawLabelValueRow(
+                    canvas = canvas,
+                    label = field.label,
+                    value = field.value,
+                    x = fx,
+                    baselineY = fy,
+                    maxWidth = fMaxW,
+                    primaryColor = primary,
+                    isMono = field.isMono,
+                    isValueBold = field.isBold
+                )
+            }
             fy += step
         }
 

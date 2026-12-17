@@ -12,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,7 +78,7 @@ import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.ImageCropDialog
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun StudentFormScreen(
     viewModel: StudentFormViewModel,
@@ -407,6 +410,33 @@ fun StudentFormScreen(
                                 .fillMaxWidth()
                                 .testTag("student_birth_input")
                         )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "SEXE (optionnel)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(
+                                    selected = state.sex == "M",
+                                    onClick = {
+                                        viewModel.onSexChanged(if (state.sex == "M") "" else "M")
+                                    },
+                                    label = { Text("Masculin (M)") },
+                                    modifier = Modifier.testTag("student_sex_m_chip")
+                                )
+                                FilterChip(
+                                    selected = state.sex == "F",
+                                    onClick = {
+                                        viewModel.onSexChanged(if (state.sex == "F") "" else "F")
+                                    },
+                                    label = { Text("Féminin (F)") },
+                                    modifier = Modifier.testTag("student_sex_f_chip")
+                                )
+                            }
+                        }
 
                         // Sélecteur de classe
                         val selectedClassName = state.classrooms

@@ -40,6 +40,7 @@ data class StudentFormUiState(
     val autoMatriculeEnabled: Boolean = true,
     val matriculePrefix: String = AcademicYearDefaults.defaultMatriculePrefix(),
     val parentContact: String = "",
+    val sex: String = "",
     val photoPath: String? = null,
     val pendingCropBitmap: Bitmap? = null,
     val isSaving: Boolean = false,
@@ -102,6 +103,7 @@ class StudentFormViewModel(
                             matricule = student.matricule,
                             autoMatriculeEnabled = false,
                             parentContact = student.parentContact,
+                            sex = student.sex,
                             photoPath = student.photoPath
                         )
                     }
@@ -117,6 +119,7 @@ class StudentFormViewModel(
     fun onBirthChanged(value: String) = _uiState.update { it.copy(birthDateAndPlace = value, errorMessage = null) }
     fun onClassroomSelected(id: String) = _uiState.update { it.copy(selectedClassroomId = id, errorMessage = null) }
     fun onParentContactChanged(value: String) = _uiState.update { it.copy(parentContact = value, errorMessage = null) }
+    fun onSexChanged(value: String) = _uiState.update { it.copy(sex = value, errorMessage = null) }
 
     fun onMatriculeChanged(value: String) {
         _uiState.update { it.copy(matricule = value, autoMatriculeEnabled = false, errorMessage = null) }
@@ -192,6 +195,7 @@ class StudentFormViewModel(
             birthDateAndPlace = state.birthDateAndPlace,
             matricule = state.matricule,
             parentContact = state.parentContact,
+            sex = state.sex,
             photoPath = state.photoPath,
             drivePhotoFileId = existingDrivePhotoFileId,
             createdAt = existingCreatedAt
@@ -274,6 +278,7 @@ class StudentFormViewModel(
                 firstName = "",
                 birthDateAndPlace = "",
                 parentContact = "",
+                sex = "",
                 photoPath = null,
                 autoMatriculeEnabled = true,
                 generatedPreview = null,

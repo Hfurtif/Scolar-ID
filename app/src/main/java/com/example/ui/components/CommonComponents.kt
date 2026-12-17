@@ -319,7 +319,8 @@ fun KpiStatCard(
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     Card(
         modifier = modifier,
@@ -330,7 +331,7 @@ fun KpiStatCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -350,6 +351,14 @@ fun KpiStatCard(
                 fontWeight = FontWeight.Medium,
                 color = contentColor.copy(alpha = 0.86f)
             )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor.copy(alpha = 0.9f)
+                )
+            }
         }
     }
 }

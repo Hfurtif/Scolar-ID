@@ -40,6 +40,7 @@ data class TeacherFormUiState(
     val autoMatriculeEnabled: Boolean = true,
     val matriculePrefix: String = AcademicYearDefaults.defaultTeacherMatriculePrefix(),
     val phone: String = "",
+    val sex: String = "",
     val startDate: String = "",
     val photoPath: String? = null,
     val pendingCropBitmap: Bitmap? = null,
@@ -103,6 +104,7 @@ class TeacherFormViewModel(
                             matricule = teacher.matricule,
                             autoMatriculeEnabled = false,
                             phone = teacher.phone,
+                            sex = teacher.sex,
                             startDate = teacher.startDate,
                             photoPath = teacher.photoPath
                         )
@@ -121,6 +123,7 @@ class TeacherFormViewModel(
     fun onCustomRoleChanged(value: String) = _uiState.update { it.copy(customRoleText = value, errorMessage = null) }
     fun onSubjectsChanged(value: String) = _uiState.update { it.copy(subjects = value, errorMessage = null) }
     fun onPhoneChanged(value: String) = _uiState.update { it.copy(phone = value, errorMessage = null) }
+    fun onSexChanged(value: String) = _uiState.update { it.copy(sex = value, errorMessage = null) }
     fun onStartDateChanged(value: String) = _uiState.update { it.copy(startDate = value, errorMessage = null) }
 
     fun onMatriculeChanged(value: String) {
@@ -192,6 +195,7 @@ class TeacherFormViewModel(
             subjects = state.subjects,
             matricule = state.matricule,
             phone = state.phone,
+            sex = state.sex,
             startDate = state.startDate,
             photoPath = state.photoPath,
             drivePhotoFileId = existingDrivePhotoFileId,
@@ -277,6 +281,7 @@ class TeacherFormViewModel(
                 customRoleText = "",
                 subjects = "",
                 phone = "",
+                sex = "",
                 startDate = "",
                 photoPath = null,
                 autoMatriculeEnabled = true,

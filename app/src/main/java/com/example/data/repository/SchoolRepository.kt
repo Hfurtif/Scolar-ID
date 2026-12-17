@@ -15,6 +15,7 @@ import com.example.data.model.ImportCandidate
 import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
+import com.example.data.model.SexUtils
 import com.example.data.model.StudentEntity
 import com.example.data.model.SyncConflictResolution
 import com.example.data.model.TeacherEntity
@@ -198,7 +199,9 @@ class SchoolRepository(
                     classroom = classroom,
                     studentCount = classStudents.size,
                     completeCardsCount = classStudents.count { it.isCardComplete },
-                    missingPhotosCount = classStudents.count { it.photoPath.isNullOrBlank() }
+                    missingPhotosCount = classStudents.count { it.photoPath.isNullOrBlank() },
+                    boysCount = classStudents.count { it.sex.equals("M", ignoreCase = true) },
+                    girlsCount = classStudents.count { it.sex.equals("F", ignoreCase = true) }
                 )
             }
         }
@@ -217,6 +220,8 @@ class SchoolRepository(
                 totalClasses = classrooms.size,
                 generatedCardsCount = generated,
                 incompleteCardsCount = students.size - generated,
+                totalBoys = students.count { it.sex.equals("M", ignoreCase = true) },
+                totalGirls = students.count { it.sex.equals("F", ignoreCase = true) },
                 totalTeachers = teachers.size,
                 completeTeacherCardsCount = completeTeachers,
                 incompleteTeacherCardsCount = teachers.size - completeTeachers
@@ -375,6 +380,7 @@ class SchoolRepository(
             birthDateAndPlace = cleanBirth,
             matricule = cleanMatricule,
             parentContact = cleanParent,
+            sex = SexUtils.normalizeSex(student.sex),
             drivePhotoFileId = existing?.drivePhotoFileId ?: student.drivePhotoFileId,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
@@ -471,6 +477,7 @@ class SchoolRepository(
                         return Result.failure(IllegalStateException("Doublon dans le fichier sur le matricule « $targetMat »."))
                     }
                     existingMatricules.add(targetMat)
+                    val cleanSex = SexUtils.normalizeSex(candidate.sex)
                     toUpdate.add(
                         current.copy(
                             classroomId = classroomId,
@@ -479,6 +486,7 @@ class SchoolRepository(
                             birthDateAndPlace = candidate.birthDateAndPlace.trim().ifBlank { current.birthDateAndPlace },
                             matricule = targetMat,
                             parentContact = candidate.parentContact.trim().ifBlank { current.parentContact },
+                            sex = cleanSex.ifBlank { current.sex },
                             updatedAt = now
                         )
                     )
@@ -510,6 +518,7 @@ class SchoolRepository(
                     birthDateAndPlace = candidate.birthDateAndPlace.trim(),
                     matricule = mat,
                     parentContact = candidate.parentContact.trim(),
+                    sex = SexUtils.normalizeSex(candidate.sex),
                     createdAt = now,
                     updatedAt = now
                 )
@@ -729,6 +738,7 @@ class SchoolRepository(
             subjects = teacher.subjects.trim(),
             matricule = cleanMatricule,
             phone = teacher.phone.trim(),
+            sex = SexUtils.normalizeSex(teacher.sex),
             startDate = teacher.startDate.trim(),
             drivePhotoFileId = existing?.drivePhotoFileId ?: teacher.drivePhotoFileId,
             createdAt = existing?.createdAt ?: now,
@@ -823,6 +833,7 @@ class SchoolRepository(
                         return Result.failure(IllegalStateException("Doublon dans le fichier sur le matricule « $targetMat »."))
                     }
                     existingMatricules.add(targetMat)
+                    val cleanSex = SexUtils.normalizeSex(candidate.sex)
                     toUpdate.add(
                         current.copy(
                             lastName = cleanLast.ifBlank { current.lastName },
@@ -832,6 +843,7 @@ class SchoolRepository(
                             subjects = candidate.subjects.trim().ifBlank { current.subjects },
                             matricule = targetMat,
                             phone = candidate.parentContact.trim().ifBlank { current.phone },
+                            sex = cleanSex.ifBlank { current.sex },
                             startDate = candidate.startDate.trim().ifBlank { current.startDate },
                             updatedAt = now
                         )
@@ -865,6 +877,7 @@ class SchoolRepository(
                     subjects = candidate.subjects.trim(),
                     matricule = mat,
                     phone = candidate.parentContact.trim(),
+                    sex = SexUtils.normalizeSex(candidate.sex),
                     startDate = candidate.startDate.trim(),
                     createdAt = now,
                     updatedAt = now

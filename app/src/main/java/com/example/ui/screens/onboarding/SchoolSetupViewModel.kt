@@ -238,6 +238,7 @@ class SchoolSetupViewModel(
             classroomId = "preview",
             lastName = "KOUASSI",
             firstName = "Amina",
+            sex = "F",
             birthDateAndPlace = "14/05/2009 à Lyon",
             matricule = "${profile.matriculePrefix.ifBlank { AcademicYearDefaults.defaultMatriculePrefix() }}0001",
             parentContact = "+33 6 12 34 56 78",

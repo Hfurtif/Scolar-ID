@@ -209,7 +209,7 @@ fun ClassesScreen(
                                     )
                                     val sub = buildString {
                                         if (classroom.level.isNotBlank()) append("Niveau : ${classroom.level} • ")
-                                        append("${summary.studentCount} élève(s)")
+                                        append("${summary.studentCount} élève(s) • ${summary.boysCount} garçon(s) • ${summary.girlsCount} fille(s)")
                                     }
                                     Text(
                                         text = sub,

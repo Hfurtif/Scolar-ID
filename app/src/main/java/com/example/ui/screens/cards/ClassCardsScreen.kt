@@ -376,8 +376,10 @@ fun ClassCardsScreen(
                             text = state.classroom?.name ?: "Cartes de la classe",
                             fontWeight = FontWeight.Bold
                         )
+                        val boysCount = state.allStudents.count { it.sex.equals("M", ignoreCase = true) }
+                        val girlsCount = state.allStudents.count { it.sex.equals("F", ignoreCase = true) }
                         Text(
-                            text = "${state.allStudents.size} élève(s) enregistré(s)",
+                            text = "${state.allStudents.size} élève(s) • $boysCount garçon(s) • $girlsCount fille(s)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -592,7 +594,7 @@ private fun StudentCardGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = student.matricule,
+                        text = "${student.matricule}${if (student.sex.isNotBlank()) " • Sexe : ${student.sex}" else ""}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

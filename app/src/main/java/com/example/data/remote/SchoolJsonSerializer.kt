@@ -4,6 +4,7 @@ import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
+import com.example.data.model.SexUtils
 import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
 import org.json.JSONArray
@@ -86,6 +87,7 @@ object SchoolJsonSerializer {
                 put("birthDateAndPlace", student.birthDateAndPlace)
                 put("matricule", student.matricule)
                 put("parentContact", student.parentContact)
+                put("sex", student.sex)
                 put("drivePhotoFileId", student.drivePhotoFileId ?: JSONObject.NULL)
                 put("createdAt", student.createdAt)
                 put("updatedAt", student.updatedAt)
@@ -104,6 +106,7 @@ object SchoolJsonSerializer {
                 put("subjects", teacher.subjects)
                 put("matricule", teacher.matricule)
                 put("phone", teacher.phone)
+                put("sex", teacher.sex)
                 put("startDate", teacher.startDate)
                 put("drivePhotoFileId", teacher.drivePhotoFileId ?: JSONObject.NULL)
                 put("createdAt", teacher.createdAt)
@@ -198,6 +201,7 @@ object SchoolJsonSerializer {
                             birthDateAndPlace = obj.optString("birthDateAndPlace"),
                             matricule = obj.optString("matricule"),
                             parentContact = obj.optString("parentContact"),
+                            sex = SexUtils.normalizeSex(obj.optString("sex")),
                             photoPath = null,
                             drivePhotoFileId = obj.optNullableString("drivePhotoFileId"),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
@@ -225,6 +229,7 @@ object SchoolJsonSerializer {
                             subjects = obj.optString("subjects"),
                             matricule = matricule,
                             phone = obj.optString("phone"),
+                            sex = SexUtils.normalizeSex(obj.optString("sex")),
                             startDate = obj.optString("startDate"),
                             photoPath = null,
                             drivePhotoFileId = obj.optNullableString("drivePhotoFileId"),
@@ -268,6 +273,7 @@ object SchoolJsonSerializer {
                     put("firstName", st.firstName)
                     put("birthDateAndPlace", st.birthDateAndPlace)
                     put("parentContact", st.parentContact)
+                    put("sex", st.sex)
                     put("hasPhoto", !st.photoPath.isNullOrBlank() || !st.drivePhotoFileId.isNullOrBlank())
                     put("drivePhotoFileId", st.drivePhotoFileId ?: JSONObject.NULL)
                 })
@@ -298,6 +304,7 @@ object SchoolJsonSerializer {
                     put("role", t.role)
                     put("subjects", t.subjects)
                     put("phone", t.phone)
+                    put("sex", t.sex)
                     put("startDate", t.startDate)
                     put("hasPhoto", !t.photoPath.isNullOrBlank() || !t.drivePhotoFileId.isNullOrBlank())
                     put("drivePhotoFileId", t.drivePhotoFileId ?: JSONObject.NULL)

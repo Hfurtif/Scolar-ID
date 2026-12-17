@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.example.data.model.ExistingStudentAction
 import com.example.data.model.ImportCandidate
 import com.example.data.model.ImportTargetMode
+import com.example.data.model.SexUtils
 import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -507,6 +508,7 @@ class StudentImportParser(private val context: Context) {
         var colBirthPlace = -1
         var colMatricule = -1
         var colParentContact = -1
+        var colSex = -1
         var colRole = -1
         var colSubjects = -1
         var colStartDate = -1
@@ -521,7 +523,8 @@ class StudentImportParser(private val context: Context) {
                 it.contains("prenom") || it.contains("matricule") || it.contains("naissance") ||
                     it.contains("parent") || it.contains("contact") || it.contains("tel") ||
                     it.contains("nom complet") || it.contains("fonction") || it.contains("poste") ||
-                    it.contains("matiere") || it.contains("discipline") || it.contains("debut")
+                    it.contains("matiere") || it.contains("discipline") || it.contains("debut") ||
+                    it == "sexe" || it == "genre" || it == "s" || it.contains("sexe") || it.contains("genre")
             }
             if (hasNameHeader && (hasOtherHeader || normalized.count { it.isNotBlank() } >= 2)) {
                 headerRowIndex = i
@@ -535,6 +538,7 @@ class StudentImportParser(private val context: Context) {
                         h.contains("date") && h.contains("naiss") -> colBirthDate = idx
                         h.contains("lieu") && h.contains("naiss") -> colBirthPlace = idx
                         h.contains("naissance") -> colBirthCombined = idx
+                        h == "sexe" || h == "genre" || h == "s" || h.contains("sexe") || h.contains("genre") -> colSex = idx
                         h.contains("fonction") || h.contains("poste") || h.contains("grade") || h.contains("qualite") -> colRole = idx
                         h.contains("matiere") || h.contains("discipline") || h.contains("specialite") || h.contains("enseignement") -> colSubjects = idx
                         (h.contains("debut") || h.contains("embauche") || h.contains("service") || h.contains("anciennete")) &&
@@ -563,6 +567,7 @@ class StudentImportParser(private val context: Context) {
             val birth: String
             val matricule: String
             val contact: String
+            val sex: String
             var role = ""
             var subjects = ""
             var startDate = ""
@@ -592,6 +597,7 @@ class StudentImportParser(private val context: Context) {
                 }
                 matricule = cleaned.getOrElse(colMatricule) { "" }
                 contact = maybeNormalizePhoneCell(cleaned.getOrElse(colParentContact) { "" })
+                sex = SexUtils.normalizeSex(cleaned.getOrElse(colSex) { "" })
                 if (targetMode == ImportTargetMode.TEACHER) {
                     role = cleaned.getOrElse(colRole) { "" }
                     subjects = cleaned.getOrElse(colSubjects) { "" }
@@ -611,13 +617,22 @@ class StudentImportParser(private val context: Context) {
                     subjects = effective.getOrElse(4) { "" }
                     matricule = effective.getOrElse(5) { "" }
                     contact = maybeNormalizePhoneCell(effective.getOrElse(6) { "" })
-                    startDate = maybeConvertBirthSerial(effective.getOrElse(7) { "" })
+                    val col7 = effective.getOrElse(7) { "" }
+                    val col7Sex = SexUtils.normalizeSex(col7)
+                    if (col7Sex.isNotBlank()) {
+                        sex = col7Sex
+                        startDate = maybeConvertBirthSerial(effective.getOrElse(8) { "" })
+                    } else {
+                        startDate = maybeConvertBirthSerial(col7)
+                        sex = SexUtils.normalizeSex(effective.getOrElse(8) { "" })
+                    }
                 } else {
                     lastName = effective.getOrElse(0) { "" }
                     firstName = effective.getOrElse(1) { "" }
                     birth = maybeConvertBirthSerial(effective.getOrElse(2) { "" })
                     matricule = effective.getOrElse(3) { "" }
                     contact = maybeNormalizePhoneCell(effective.getOrElse(4) { "" })
+                    sex = SexUtils.normalizeSex(effective.getOrElse(5) { "" })
                 }
             }
 
@@ -632,6 +647,7 @@ class StudentImportParser(private val context: Context) {
                 birthDateAndPlace = birth,
                 matricule = matricule,
                 parentContact = contact,
+                sex = sex,
                 role = role,
                 subjects = subjects,
                 startDate = startDate,

@@ -23,7 +23,7 @@ import com.example.data.model.TeacherEntity
         PendingDriveUploadEntity::class,
         PendingDriveDeletionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -135,6 +135,13 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "students", "sex", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "teachers", "sex", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val MIGRATION_1_3 = object : Migration(1, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_1_2.migrate(db)
@@ -154,6 +161,30 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                 MIGRATION_1_2.migrate(db)
                 MIGRATION_2_3.migrate(db)
                 MIGRATION_3_4.migrate(db)
+            }
+        }
+
+        val MIGRATION_3_5 = object : Migration(3, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_5 = object : Migration(2, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_5 = object : Migration(1, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_2.migrate(db)
+                MIGRATION_2_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
             }
         }
 
@@ -188,9 +219,13 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                         MIGRATION_1_2,
                         MIGRATION_2_3,
                         MIGRATION_3_4,
+                        MIGRATION_4_5,
                         MIGRATION_1_3,
                         MIGRATION_2_4,
-                        MIGRATION_1_4
+                        MIGRATION_1_4,
+                        MIGRATION_3_5,
+                        MIGRATION_2_5,
+                        MIGRATION_1_5
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import java.text.Normalizer
+import java.util.Locale
+
 /**
  * Action à appliquer lorsqu'un élève importé correspond déjà à un élève existant
  * (même Nom + Prénom + Date/Lieu de naissance).
@@ -36,6 +39,18 @@ object TeacherAccentColorPresets {
     )
 }
 
+object SexUtils {
+    fun normalizeSex(raw: String): String {
+        val withoutAccents = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return when (withoutAccents.lowercase(Locale.ROOT).trim()) {
+            "m", "masculin", "garcon", "homme", "male", "g", "h" -> "M"
+            "f", "feminin", "femelle", "fille", "femme", "female" -> "F"
+            else -> ""
+        }
+    }
+}
+
 /**
  * Ligne extraite lors de l'import collectif (PDF, Excel .xlsx ou CSV)
  * pour vérification et correction avant enregistrement définitif (élève ou enseignant).
@@ -47,6 +62,7 @@ data class ImportCandidate(
     val birthDateAndPlace: String,
     val matricule: String,
     val parentContact: String,
+    val sex: String = "",
     val role: String = "",
     val subjects: String = "",
     val startDate: String = "",
@@ -89,7 +105,9 @@ data class ClassroomSummary(
     val classroom: ClassroomEntity,
     val studentCount: Int,
     val completeCardsCount: Int,
-    val missingPhotosCount: Int
+    val missingPhotosCount: Int,
+    val boysCount: Int = 0,
+    val girlsCount: Int = 0
 )
 
 data class DashboardStats(
@@ -97,6 +115,8 @@ data class DashboardStats(
     val totalClasses: Int = 0,
     val generatedCardsCount: Int = 0,
     val incompleteCardsCount: Int = 0,
+    val totalBoys: Int = 0,
+    val totalGirls: Int = 0,
     val totalTeachers: Int = 0,
     val completeTeacherCardsCount: Int = 0,
     val incompleteTeacherCardsCount: Int = 0

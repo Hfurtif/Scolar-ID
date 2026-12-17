@@ -187,7 +187,7 @@ fun BatchImportScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Colonnes acceptées : Nom et Prénoms (ou Nom ; Prénom) ; Date et lieu de naissance ; Matricule ; Contact des parents. Les lignes incomplètes seront importées comme « carte incomplète ».",
+                        text = "Colonnes acceptées : Nom et Prénoms (ou Nom ; Prénom) ; Sexe (M/F) ; Date et lieu de naissance ; Matricule ; Contact des parents. Les lignes incomplètes seront importées comme « carte incomplète ».",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -352,7 +352,7 @@ fun BatchImportScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "Parents : ${item.parentContact.ifBlank { "Manquant" }}",
+                                            text = "Parents : ${item.parentContact.ifBlank { "Manquant" }} • Sexe : ${item.sex.ifBlank { "Non précisé" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -363,6 +363,36 @@ fun BatchImportScreen(
                                     IconButton(onClick = { viewModel.removeCandidate(item.tempId) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "Retirer cette ligne", tint = MaterialTheme.colorScheme.error)
                                     }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "Sexe :",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                    FilterChip(
+                                        selected = item.sex == "M",
+                                        onClick = {
+                                            viewModel.updateCandidate(
+                                                item.copy(sex = if (item.sex == "M") "" else "M")
+                                            )
+                                        },
+                                        label = { Text("M (Masculin)") }
+                                    )
+                                    FilterChip(
+                                        selected = item.sex == "F",
+                                        onClick = {
+                                            viewModel.updateCandidate(
+                                                item.copy(sex = if (item.sex == "F") "" else "F")
+                                            )
+                                        },
+                                        label = { Text("F (Féminin)") }
+                                    )
                                 }
 
                                 if (item.isDuplicateInBatch) {
@@ -440,6 +470,7 @@ fun BatchImportScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditCandidateDialog(
     candidate: ImportCandidate,
@@ -448,6 +479,7 @@ private fun EditCandidateDialog(
 ) {
     var lastName by remember { mutableStateOf(candidate.lastName) }
     var firstName by remember { mutableStateOf(candidate.firstName) }
+    var sex by remember { mutableStateOf(candidate.sex) }
     var birth by remember { mutableStateOf(candidate.birthDateAndPlace) }
     var matricule by remember { mutableStateOf(candidate.matricule) }
     var contact by remember { mutableStateOf(candidate.parentContact) }
@@ -459,6 +491,25 @@ private fun EditCandidateDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = lastName, onValueChange = { lastName = it }, label = { Text("Nom") }, singleLine = true)
                 OutlinedTextField(value = firstName, onValueChange = { firstName = it }, label = { Text("Prénom") }, singleLine = true)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Sexe (optionnel)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = sex == "M",
+                            onClick = { sex = if (sex == "M") "" else "M" },
+                            label = { Text("Masculin (M)") }
+                        )
+                        FilterChip(
+                            selected = sex == "F",
+                            onClick = { sex = if (sex == "F") "" else "F" },
+                            label = { Text("Féminin (F)") }
+                        )
+                    }
+                }
                 OutlinedTextField(value = birth, onValueChange = { birth = it }, label = { Text("Date et lieu de naissance") }, singleLine = true)
                 OutlinedTextField(value = matricule, onValueChange = { matricule = it }, label = { Text("Matricule") }, singleLine = true)
                 OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact des parents") }, singleLine = true)
@@ -471,6 +522,7 @@ private fun EditCandidateDialog(
                         candidate.copy(
                             lastName = lastName,
                             firstName = firstName,
+                            sex = sex,
                             birthDateAndPlace = birth,
                             matricule = matricule,
                             parentContact = contact

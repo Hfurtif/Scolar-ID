@@ -189,6 +189,7 @@ fun DashboardScreen(
                                 icon = Icons.Default.Group,
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                subtitle = "${stats.totalBoys} G • ${stats.totalGirls} F",
                                 modifier = Modifier.weight(1f)
                             )
                             KpiStatCard(
@@ -228,6 +229,7 @@ fun DashboardScreen(
                                     icon = Icons.Default.Group,
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    subtitle = "${stats.totalBoys} G • ${stats.totalGirls} F",
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiStatCard(
@@ -401,13 +403,17 @@ fun DashboardScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    if (summary.classroom.level.isNotBlank()) {
-                                        Text(
-                                            text = "Niveau : ${summary.classroom.level}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    val classSub = buildString {
+                                        if (summary.classroom.level.isNotBlank()) {
+                                            append("Niveau : ${summary.classroom.level} • ")
+                                        }
+                                        append("${summary.boysCount} garçon(s) • ${summary.girlsCount} fille(s)")
                                     }
+                                    Text(
+                                        text = classSub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

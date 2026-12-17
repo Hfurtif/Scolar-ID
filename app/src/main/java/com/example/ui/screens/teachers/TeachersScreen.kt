@@ -441,8 +441,13 @@ fun TeachersScreen(
                             text = "Enseignants",
                             fontWeight = FontWeight.Bold
                         )
+                        val menCount = state.allTeachers.count { it.sex.equals("M", ignoreCase = true) }
+                        val womenCount = state.allTeachers.count { it.sex.equals("F", ignoreCase = true) }
                         Text(
-                            text = "${state.allTeachers.size} membre(s) du personnel",
+                            text = buildString {
+                                append("${state.allTeachers.size} membre(s) du personnel")
+                                if (menCount + womenCount > 0) append(" • $menCount H / $womenCount F")
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -669,7 +674,7 @@ private fun TeacherCardGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = teacher.matricule,
+                        text = "${teacher.matricule}${if (teacher.sex.isNotBlank()) " • Sexe : ${teacher.sex}" else ""}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
