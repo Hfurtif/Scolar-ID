@@ -25,30 +25,6 @@ jobs:
         with:
           cache-provider: basic
 
-      - name: Créer le fichier .env depuis les secrets GitHub
-        env:
-          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
-        run: |
-          TRIMMED_ID="$(printf '%s' "$GOOGLE_WEB_CLIENT_ID" | tr -d '[:space:]')"
-          if [ -z "$TRIMMED_ID" ]; then
-            echo "::warning::Le secret GOOGLE_WEB_CLIENT_ID est vide ; la connexion Google nécessitera un secret valide."
-            printf 'GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID\n' > .env
-            {
-              echo "### Secret \`GOOGLE_WEB_CLIENT_ID\` non configuré"
-              echo ""
-              echo "Le secret \`GOOGLE_WEB_CLIENT_ID\` est vide : l'APK a été compilé avec un identifiant factice, donc la connexion Google ne fonctionnera pas tant qu'il ne sera pas ajouté."
-              echo ""
-              echo "**Comment créer le secret \`GOOGLE_WEB_CLIENT_ID\` :**"
-              echo "1. Ouvrez votre dépôt GitHub → **Settings** → **Secrets and variables** → **Actions**."
-              echo "2. Cliquez sur **New repository secret**."
-              echo "3. Nom : \`GOOGLE_WEB_CLIENT_ID\` — Valeur : votre ID client OAuth 2.0 **Application Web** (Google Cloud Console)."
-              echo "4. Cliquez sur **Add secret**, puis relancez ce workflow."
-              echo ""
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$TRIMMED_ID" > .env
-          fi
-
       - name: Accepter les licences Android SDK
         run: |
           if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -99,8 +75,7 @@ jobs:
             else
               echo "- **Origine** : Clé temporaire générée pour ce build uniquement"
               echo ""
-              echo "> **Attention — clé temporaire :** la clé de signature est régénérée à chaque compilation, donc l'empreinte **SHA-1** change à chaque build et la connexion Google échouera avec cet APK."
-              echo "> Pour fixer définitivement la clé et la SHA-1 : exécutez le workflow **Générer la clé de signature**, encodez \`debug.keystore\` en Base64 (\`base64 -w0 debug.keystore\`) et enregistrez le résultat dans le secret GitHub \`DEBUG_KEYSTORE_BASE64\` (ou placez \`debug.keystore\` à la racine du dépôt)."
+              echo "> **Info :** sans clé fixe, Android demandera de désinstaller l'ancienne version avant d'installer une mise à jour. Pour conserver la même signature entre les builds, générez \`debug.keystore\` via le workflow **Générer la clé de signature** et enregistrez-le dans \`DEBUG_KEYSTORE_BASE64\` (ou à la racine du dépôt)."
             fi
             echo "- **SHA-1** : \`$SHA1\`"
             echo "- **SHA-256** : \`$SHA256\`"

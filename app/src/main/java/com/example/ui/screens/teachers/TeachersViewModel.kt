@@ -160,11 +160,10 @@ class TeachersViewModel(
         viewModelScope.launch {
             _localState.update { it.copy(isExporting = true) }
             val pdfFile = cardExportManager.generateSingleTeacherPdf(school, detail.teacher)
-            repository.enqueueGeneratedTeacherPdfUpload(schoolId, pdfFile, pdfFile.name)
             _localState.update {
                 it.copy(
                     isExporting = false,
-                    statusMessage = "PDF généré et sauvegardé dans « Enseignants » sur Google Drive."
+                    statusMessage = "PDF généré avec succès."
                 )
             }
             if (saveToDevice != null) {
@@ -200,11 +199,10 @@ class TeachersViewModel(
         viewModelScope.launch {
             _localState.update { it.copy(isExporting = true) }
             val pdfFile = cardExportManager.generateAllTeachersPdf(school, teachers)
-            repository.enqueueGeneratedTeacherPdfUpload(schoolId, pdfFile, pdfFile.name)
             _localState.update {
                 it.copy(
                     isExporting = false,
-                    statusMessage = "PDF des enseignants généré et sauvegardé dans « Enseignants » sur Google Drive."
+                    statusMessage = "PDF des enseignants généré avec succès."
                 )
             }
             if (saveToDevice != null) {

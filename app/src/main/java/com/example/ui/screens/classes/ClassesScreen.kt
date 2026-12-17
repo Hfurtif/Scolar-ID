@@ -55,8 +55,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.ClassroomEntity
-import com.example.data.model.DriveSyncUiState
-import com.example.ui.components.DriveSyncStatusBanner
 import com.example.ui.components.EmptyStateView
 import com.example.ui.screens.onboarding.ClassroomFormDialog
 import com.example.ui.theme.StatusWarning
@@ -66,8 +64,6 @@ import com.example.ui.theme.StatusWarningContainer
 @Composable
 fun ClassesScreen(
     viewModel: ClassesViewModel,
-    syncState: DriveSyncUiState,
-    onSyncClick: () -> Unit,
     onOpenClassCards: (String) -> Unit,
     onAddStudentToClass: (String) -> Unit,
     onImportClassList: (String) -> Unit
@@ -159,11 +155,6 @@ fun ClassesScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            DriveSyncStatusBanner(
-                syncState = syncState,
-                onSyncClick = onSyncClick,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
             if (state.summaries.isEmpty()) {
                 EmptyStateView(
                     icon = Icons.Default.Class,

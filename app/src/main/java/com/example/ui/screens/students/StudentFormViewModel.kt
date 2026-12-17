@@ -69,7 +69,6 @@ class StudentFormViewModel(
 
     private var schoolProfile: SchoolProfileEntity? = null
     private var existingCreatedAt: Long = System.currentTimeMillis()
-    private var existingDrivePhotoFileId: String? = null
 
     init {
         viewModelScope.launch {
@@ -92,7 +91,6 @@ class StudentFormViewModel(
                 val student = repository.getStudentById(schoolId, editingStudentId)
                 if (student != null) {
                     existingCreatedAt = student.createdAt
-                    existingDrivePhotoFileId = student.drivePhotoFileId
                     _uiState.update {
                         it.copy(
                             studentId = student.id,
@@ -173,7 +171,6 @@ class StudentFormViewModel(
                 preserveTransparency = false,
                 previousPath = prev
             )
-            existingDrivePhotoFileId = null
             _uiState.update { it.copy(photoPath = savedPath, pendingCropBitmap = null, errorMessage = null) }
         }
     }
@@ -197,7 +194,6 @@ class StudentFormViewModel(
             parentContact = state.parentContact,
             sex = state.sex,
             photoPath = state.photoPath,
-            drivePhotoFileId = existingDrivePhotoFileId,
             createdAt = existingCreatedAt
         )
 
@@ -247,7 +243,6 @@ class StudentFormViewModel(
         viewModelScope.launch {
             val profile = repository.getSchoolProfile(schoolId) ?: return@launch
             val pdfFile = cardExportManager.generateSingleStudentPdf(profile, preview.student, preview.classroomName)
-            repository.enqueueGeneratedPdfUpload(schoolId, pdfFile, pdfFile.name)
             cardExportManager.shareFile(pdfFile, "application/pdf", "Partager la carte PDF")
         }
     }
@@ -257,7 +252,6 @@ class StudentFormViewModel(
         viewModelScope.launch {
             val profile = repository.getSchoolProfile(schoolId) ?: return@launch
             val pdfFile = cardExportManager.generateSingleStudentPdf(profile, preview.student, preview.classroomName)
-            repository.enqueueGeneratedPdfUpload(schoolId, pdfFile, pdfFile.name)
             onReady(pdfFile, pdfFile.name)
         }
     }
@@ -269,7 +263,6 @@ class StudentFormViewModel(
     }
 
     fun resetForAnotherStudent() {
-        existingDrivePhotoFileId = null
         _uiState.update { state ->
             state.copy(
                 isEditMode = false,

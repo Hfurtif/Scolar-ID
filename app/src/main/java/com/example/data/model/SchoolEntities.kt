@@ -6,13 +6,12 @@ import androidx.room.PrimaryKey
 import java.util.UUID
 
 /**
- * Profil complet, configuration visuelle et métadonnées de synchronisation Google Drive d'une école.
- * [schoolId] correspond à l'identifiant stable du compte Google connecté (sub / email).
+ * Profil complet et configuration visuelle d'un établissement scolaire stocké localement.
+ * [schoolId] est un identifiant UUID généré localement (ou conservé lors d'une mise à jour).
  */
 @Entity(tableName = "school_profiles")
 data class SchoolProfileEntity(
     @PrimaryKey val schoolId: String,
-    val googleEmail: String = "",
     val name: String = "",
     val logoPath: String? = null,
     val motto: String = "",
@@ -32,13 +31,6 @@ data class SchoolProfileEntity(
     val accentColorHex: String = "#D4AF37",
     val teacherAccentColorHex: String = "#14532D",
     val isSetupComplete: Boolean = false,
-    val driveRootFolderId: String? = null,
-    val driveJsonFileId: String? = null,
-    val driveLogoFileId: String? = null,
-    val driveSignatureFileId: String? = null,
-    val pendingSync: Boolean = true,
-    val lastSyncedAt: Long = 0L,
-    val lastRemoteUpdatedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -54,7 +46,6 @@ data class ClassroomEntity(
     val schoolId: String,
     val level: String = "",
     val name: String,
-    val driveSnapshotFileId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -82,7 +73,6 @@ data class StudentEntity(
     val parentContact: String,
     val sex: String = "",
     val photoPath: String? = null,
-    val drivePhotoFileId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -122,7 +112,6 @@ data class TeacherEntity(
     val sex: String = "",
     val startDate: String = "",
     val photoPath: String? = null,
-    val drivePhotoFileId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -140,39 +129,3 @@ data class TeacherEntity(
             phone.isNotBlank() &&
             !photoPath.isNullOrBlank()
 }
-
-/**
- * File d'attente hors-ligne pour l'envoi des fichiers (logo, signature, photos d'élèves,
- * listes de classes importées et PDF générés) vers Google Drive.
- */
-@Entity(
-    tableName = "pending_drive_uploads",
-    indices = [Index(value = ["schoolId"])]
-)
-data class PendingDriveUploadEntity(
-    @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    val schoolId: String,
-    val localFilePath: String,
-    val driveSubfolder: String,
-    val remoteFileName: String,
-    val mimeType: String,
-    val entityType: String,
-    val entityId: String,
-    val existingDriveFileId: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
-)
-
-/**
- * File d'attente hors-ligne pour supprimer les fichiers Google Drive associés
- * lorsqu'un élève ou une classe est supprimé(e) localement.
- */
-@Entity(
-    tableName = "pending_drive_deletions",
-    indices = [Index(value = ["schoolId"])]
-)
-data class PendingDriveDeletionEntity(
-    @PrimaryKey val id: String = UUID.randomUUID().toString(),
-    val schoolId: String,
-    val driveFileId: String,
-    val createdAt: Long = System.currentTimeMillis()
-)

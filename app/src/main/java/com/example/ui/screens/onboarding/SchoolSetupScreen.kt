@@ -29,27 +29,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,24 +80,29 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.AcademicYearDefaults
+import com.example.data.model.BackupRestoreMode
+import com.example.data.model.BackupSummary
 import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.CountryCatalog
-import com.example.data.model.DriveSyncUiState
 import com.example.data.model.TeacherAccentColorPresets
 import com.example.ui.components.CountryPickerDialog
 import com.example.ui.components.Cr80FlipCard
-import com.example.ui.components.DriveSyncStatusBanner
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.theme.SchoolCardColorPresets
+import com.example.ui.theme.StatusSuccess
+import com.example.ui.theme.StatusSuccessContainer
+import com.example.ui.theme.StatusWarning
+import com.example.ui.theme.StatusWarningContainer
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SchoolSetupScreen(
     viewModel: SchoolSetupViewModel,
-    syncState: DriveSyncUiState,
-    onSyncClick: () -> Unit,
     isSettingsMode: Boolean,
     onSetupCompleted: () -> Unit = {}
 ) {
@@ -101,8 +112,17 @@ fun SchoolSetupScreen(
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAddClassDialog by remember { mutableStateOf(false) }
     var editingClassroom by remember { mutableStateOf<ClassroomEntity?>(null) }
-    var showLogoutConfirm by remember { mutableStateOf(false) }
-    var clearLocalOnLogout by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        uri?.let { viewModel.exportBackup(it) }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.onBackupFilePicked(it) }
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { viewModel.onImagePicked(it, PendingCropTarget.LOGO) }
@@ -163,43 +183,36 @@ fun SchoolSetupScreen(
         )
     }
 
-    if (showLogoutConfirm) {
+    if (state.pendingBackupSummary != null) {
+        BackupSummaryRestoreDialog(
+            summary = state.pendingBackupSummary!!,
+            isBusy = state.isBackupBusy,
+            onDismiss = viewModel::dismissPendingBackup,
+            onRequestReplace = viewModel::requestReplaceRestore,
+            onMerge = { viewModel.confirmRestore(BackupRestoreMode.MERGE) }
+        )
+    }
+
+    if (state.showReplaceConfirmDialog) {
         AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
-            title = { Text("Se déconnecter ?") },
+            onDismissRequest = viewModel::dismissReplaceConfirm,
+            title = { Text("Remplacer toutes les données ?", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Votre établissement reste sauvegardé dans votre Google Drive (dossier « Cartes scolaires »). En vous reconnectant avec ce compte Google depuis n'importe quel appareil, toutes vos données seront rechargées."
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { clearLocalOnLogout = !clearLocalOnLogout }
-                    ) {
-                        Checkbox(
-                            checked = clearLocalOnLogout,
-                            onCheckedChange = { clearLocalOnLogout = it }
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Effacer aussi les données locales de cet appareil",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
+                Text(
+                    "Toutes les données actuelles de l'appareil (établissement, classes, élèves, enseignants et photos) seront supprimées et remplacées par le contenu de cette sauvegarde. Cette action est irréversible."
+                )
             },
             confirmButton = {
-                Button(onClick = {
-                    showLogoutConfirm = false
-                    viewModel.logout(clearLocalData = clearLocalOnLogout)
-                }) {
-                    Text("Déconnexion")
+                Button(
+                    onClick = { viewModel.confirmRestore(BackupRestoreMode.REPLACE) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_replace_backup_button")
+                ) {
+                    Text("Remplacer tout")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
+                TextButton(onClick = viewModel::dismissReplaceConfirm) {
                     Text("Annuler")
                 }
             }
@@ -214,11 +227,6 @@ fun SchoolSetupScreen(
                         text = if (isSettingsMode) "Paramètres de l'école" else "Inscription de l'école",
                         fontWeight = FontWeight.Bold
                     )
-                },
-                actions = {
-                    IconButton(onClick = { showLogoutConfirm = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Se déconnecter")
-                    }
                 }
             )
         }
@@ -249,28 +257,59 @@ fun SchoolSetupScreen(
                     .widthIn(max = 760.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                DriveSyncStatusBanner(
-                    syncState = syncState,
-                    onSyncClick = onSyncClick
-                )
+                if (state.isBackupBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
 
-                if (!isSettingsMode) {
+                if (isSettingsMode) {
+                    BackupAndRestoreCard(
+                        lastBackupAt = state.lastBackupAt,
+                        isBusy = state.isBackupBusy,
+                        onExportClick = {
+                            exportBackupLauncher.launch(viewModel.suggestedBackupFileName())
+                        },
+                        onImportClick = {
+                            importBackupLauncher.launch(
+                                arrayOf("application/zip", "application/x-zip-compressed", "*/*")
+                            )
+                        }
+                    )
+                } else {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = "Configurez votre établissement une seule fois : votre logo, votre drapeau, vos classes et votre modèle apparaîtront automatiquement sur toutes les cartes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = "Configurez votre établissement une seule fois : toutes vos données restent stockées en sécurité sur cet appareil (sans compte ni connexion).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importBackupLauncher.launch(
+                                        arrayOf("application/zip", "application/x-zip-compressed", "*/*")
+                                    )
+                                },
+                                enabled = !state.isBackupBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("onboarding_import_backup_button")
+                            ) {
+                                Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Restaurer depuis une sauvegarde ZIP")
+                            }
                         }
                     }
                 }
@@ -965,3 +1004,199 @@ fun ClassroomFormDialog(
         }
     )
 }
+
+@Composable
+private fun BackupAndRestoreCard(
+    lastBackupAt: Long,
+    isBusy: Boolean,
+    onExportClick: () -> Unit,
+    onImportClick: () -> Unit
+) {
+    val formatter = remember { SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE) }
+    val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+    val elapsedMs = if (lastBackupAt > 0L) (System.currentTimeMillis() - lastBackupAt).coerceAtLeast(0L) else Long.MAX_VALUE
+    val needsReminder = lastBackupAt <= 0L || elapsedMs > sevenDaysMs
+    val lastDateText = remember(lastBackupAt) {
+        if (lastBackupAt > 0L) formatter.format(Date(lastBackupAt)) else "Jamais effectuée"
+    }
+
+    SectionCard(
+        title = "Sauvegarde et restauration",
+        trailingAction = {
+            Icon(Icons.Default.Backup, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+    ) {
+        Text(
+            text = "Vos données restent 100 % sur cet appareil. Exportez régulièrement un fichier ZIP complet (école, classes, élèves, enseignants et photos) pour ne rien perdre en cas de changement ou de réinitialisation du téléphone.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (needsReminder) StatusWarningContainer else StatusSuccessContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (needsReminder) Icons.Default.WarningAmber else Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = if (needsReminder) StatusWarning else StatusSuccess,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (lastBackupAt <= 0L) {
+                            "Aucune sauvegarde enregistrée"
+                        } else {
+                            "Dernière sauvegarde : $lastDateText"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (needsReminder) StatusWarning else StatusSuccess
+                    )
+                    if (needsReminder) {
+                        val daysAgo = (elapsedMs / (24L * 60L * 60L * 1000L)).toInt()
+                        val reminderMsg = if (lastBackupAt <= 0L) {
+                            "Rappel : créez une première sauvegarde ZIP dès maintenant."
+                        } else {
+                            "Rappel : votre dernière sauvegarde date de $daysAgo jour(s). Exportez une nouvelle copie."
+                        }
+                        Text(
+                            text = reminderMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusWarning
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onExportClick,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("export_backup_button")
+            ) {
+                Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Exporter la sauvegarde", maxLines = 1)
+            }
+            FilledTonalButton(
+                onClick = onImportClick,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("import_backup_button")
+            ) {
+                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Importer une sauvegarde", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSummaryRestoreDialog(
+    summary: BackupSummary,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onRequestReplace: () -> Unit,
+    onMerge: () -> Unit
+) {
+    val formatter = remember { SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE) }
+    val dateLabel = remember(summary.exportedAt) {
+        if (summary.exportedAt > 0L) formatter.format(Date(summary.exportedAt)) else "Inconnue"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Contenu de la sauvegarde", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = summary.schoolName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Date : $dateLabel • Année : ${summary.academicYear}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text("• ${summary.classroomCount} classe(s)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${summary.studentCount} élève(s)", style = MaterialTheme.typography.bodySmall)
+                        Text("• ${summary.teacherCount} enseignant(s)", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "• ${summary.photoCount} photo(s) • Logo : ${if (summary.hasLogo) "Oui" else "Non"} • Signature : ${if (summary.hasSignature) "Oui" else "Non"}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Choisissez comment restaurer cette sauvegarde :",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Button(
+                    onClick = onRequestReplace,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_replace_button")
+                ) {
+                    Text("Remplacer toutes les données")
+                }
+
+                FilledTonalButton(
+                    onClick = onMerge,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_merge_button")
+                ) {
+                    Text("Fusionner (sans doublons)")
+                }
+
+                Text(
+                    text = "La fusion ajoute les nouvelles classes, élèves et enseignants en ignorant les matricules déjà présents.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Annuler")
+            }
+        }
+    )
+}
+

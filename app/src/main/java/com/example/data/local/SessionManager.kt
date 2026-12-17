@@ -4,44 +4,38 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.data.model.GoogleUserSession
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "scolarid_google_session")
+private val Context.localPrefsDataStore: DataStore<Preferences> by preferencesDataStore(name = "scolarid_local_prefs")
 
 /**
- * Gère la session Google actuellement connectée dans DataStore.
+ * Gère l'identifiant local de l'établissement et la date de dernière sauvegarde ZIP manuelle.
  */
 class SessionManager(private val context: Context) {
-    private val activeSchoolIdKey = stringPreferencesKey("active_google_school_id")
-    private val activeEmailKey = stringPreferencesKey("active_google_email")
-    private val activeNameKey = stringPreferencesKey("active_google_display_name")
+    private val activeSchoolIdKey = stringPreferencesKey("active_local_school_id")
+    private val lastBackupAtKey = longPreferencesKey("last_backup_at")
 
-    val currentSession: Flow<GoogleUserSession?> = context.sessionDataStore.data.map { prefs ->
-        val schoolId = prefs[activeSchoolIdKey] ?: return@map null
-        val email = prefs[activeEmailKey].orEmpty()
-        val displayName = prefs[activeNameKey].orEmpty()
-        GoogleUserSession(schoolId = schoolId, email = email, displayName = displayName)
+    val currentSchoolId: Flow<String?> = context.localPrefsDataStore.data.map { prefs ->
+        prefs[activeSchoolIdKey]
     }
 
-    val currentSchoolId: Flow<String?> = currentSession.map { it?.schoolId }
+    val lastBackupAt: Flow<Long> = context.localPrefsDataStore.data.map { prefs ->
+        prefs[lastBackupAtKey] ?: 0L
+    }
 
-    suspend fun setSession(session: GoogleUserSession) {
-        context.sessionDataStore.edit { prefs ->
-            prefs[activeSchoolIdKey] = session.schoolId
-            prefs[activeEmailKey] = session.email
-            prefs[activeNameKey] = session.displayName
+    suspend fun setActiveSchoolId(schoolId: String) {
+        context.localPrefsDataStore.edit { prefs ->
+            prefs[activeSchoolIdKey] = schoolId
         }
     }
 
-    suspend fun clearSession() {
-        context.sessionDataStore.edit { prefs ->
-            prefs.remove(activeSchoolIdKey)
-            prefs.remove(activeEmailKey)
-            prefs.remove(activeNameKey)
+    suspend fun setLastBackupAt(timestampMillis: Long) {
+        context.localPrefsDataStore.edit { prefs ->
+            prefs[lastBackupAtKey] = timestampMillis
         }
     }
 }

@@ -1,12 +1,10 @@
 package com.example.di
 
 import android.content.Context
+import com.example.data.backup.LocalBackupManager
 import com.example.data.local.MediaStorageManager
 import com.example.data.local.ScolarIdDatabase
 import com.example.data.local.SessionManager
-import com.example.data.remote.DriveSyncManager
-import com.example.data.remote.GoogleAuthAndDriveHelper
-import com.example.data.remote.GoogleDriveClient
 import com.example.data.repository.SchoolRepository
 import com.example.domain.card.CardBitmapRenderer
 import com.example.domain.card.CardExportManager
@@ -20,24 +18,13 @@ class AppContainer(context: Context) {
     private val database = ScolarIdDatabase.getInstance(appContext)
     private val sessionManager = SessionManager(appContext)
     val mediaStorage = MediaStorageManager(appContext)
-
-    val googleAuthHelper = GoogleAuthAndDriveHelper(appContext)
-    private val googleDriveClient = GoogleDriveClient()
-
-    val driveSyncManager = DriveSyncManager(
-        appContext = appContext,
-        dao = database.scolarIdDao(),
-        sessionManager = sessionManager,
-        mediaStorage = mediaStorage,
-        authHelper = googleAuthHelper,
-        driveClient = googleDriveClient
-    )
+    private val localBackupManager = LocalBackupManager(appContext)
 
     val repository = SchoolRepository(
         dao = database.scolarIdDao(),
         sessionManager = sessionManager,
         mediaStorage = mediaStorage,
-        driveSyncManager = driveSyncManager
+        localBackupManager = localBackupManager
     )
 
     val cardRenderer = CardBitmapRenderer(appContext)

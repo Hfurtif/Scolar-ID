@@ -122,38 +122,29 @@ data class DashboardStats(
     val incompleteTeacherCardsCount: Int = 0
 )
 
-enum class DriveSyncStatus(val label: String) {
-    SYNCED("Synchronisé"),
-    PENDING("En attente de synchronisation"),
-    SYNCING("Synchronisation avec Drive..."),
-    NEEDS_REAUTH("Autorisation Drive requise"),
-    QUOTA_EXCEEDED("Quota Google Drive atteint"),
-    CONFLICT("Conflit de synchronisation détecté")
+enum class BackupRestoreMode {
+    REPLACE,
+    MERGE
 }
 
-data class DriveSyncConflict(
-    val schoolId: String,
-    val localUpdatedAt: Long,
-    val remoteUpdatedAt: Long
+data class BackupSummary(
+    val schoolName: String,
+    val academicYear: String,
+    val classroomCount: Int,
+    val studentCount: Int,
+    val teacherCount: Int,
+    val exportedAt: Long,
+    val hasLogo: Boolean,
+    val hasSignature: Boolean,
+    val photoCount: Int
 )
 
-enum class SyncConflictResolution {
-    KEEP_LOCAL_OVERWRITE_DRIVE,
-    LOAD_DRIVE_OVERWRITE_LOCAL
-}
-
-data class DriveSyncUiState(
-    val status: DriveSyncStatus = DriveSyncStatus.PENDING,
-    val isOnline: Boolean = true,
-    val pendingUploadsCount: Int = 0,
-    val lastSyncedAt: Long = 0L,
-    val accountEmail: String = "",
-    val errorMessage: String? = null,
-    val conflict: DriveSyncConflict? = null
-)
-
-data class GoogleUserSession(
-    val schoolId: String,
-    val email: String,
-    val displayName: String
+data class BackupRestoreResult(
+    val mode: BackupRestoreMode,
+    val schoolName: String,
+    val importedClassrooms: Int,
+    val importedStudents: Int,
+    val skippedStudents: Int,
+    val importedTeachers: Int,
+    val skippedTeachers: Int
 )

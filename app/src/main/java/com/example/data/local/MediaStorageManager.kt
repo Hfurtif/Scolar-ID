@@ -15,8 +15,7 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Gère le stockage interne sécurisé des médias (logo d'école, signature, photos d'élèves,
- * copies locales des listes importées et PDF générés en attente de synchronisation Drive)
+ * Gère le stockage interne sécurisé des médias (logo d'école, signature, photos d'élèves et enseignants)
  * ainsi que la création d'URI FileProvider pour la caméra.
  */
 class MediaStorageManager(private val context: Context) {
@@ -110,37 +109,26 @@ class MediaStorageManager(private val context: Context) {
         file.absolutePath
     }
 
-    /**
-     * Copie un document (PDF/XLSX/CSV) ou un fichier exporté vers le stockage interne persistant
-     * pour garantir son envoi vers Google Drive même en cas de connexion différée.
-     */
-    suspend fun copyUriToPersistentQueueFile(
-        schoolId: String,
-        uri: Uri,
-        subFolder: String,
-        targetFileName: String
-    ): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val safeName = sanitizeFilename(targetFileName)
-            val dest = getSchoolMediaFile(schoolId, subFolder, "${System.currentTimeMillis()}_$safeName")
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { out -> input.copyTo(out) }
-            } ?: return@runCatching null
-            dest.absolutePath
-        }.getOrNull()
-    }
-
-    suspend fun copyFileToPersistentQueueFile(
+    suspend fun copyLocalFileToSchoolMedia(
         schoolId: String,
         sourceFile: File,
         subFolder: String,
-        targetFileName: String
+        fileNamePrefix: String,
+        previousPath: String? = null
     ): String? = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists() || !sourceFile.isFile) return@withContext null
         runCatching {
-            val safeName = sanitizeFilename(targetFileName)
-            val dest = getSchoolMediaFile(schoolId, subFolder, "${System.currentTimeMillis()}_$safeName")
+            val ext = sourceFile.extension.lowercase().takeIf { it in setOf("png", "jpg", "jpeg", "webp") } ?: "jpg"
+            val dest = getSchoolMediaFile(
+                schoolId = schoolId,
+                subFolder = subFolder,
+                fileName = "${fileNamePrefix}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext"
+            )
             sourceFile.inputStream().use { input ->
                 FileOutputStream(dest).use { out -> input.copyTo(out) }
+            }
+            if (!previousPath.isNullOrBlank() && previousPath != dest.absolutePath) {
+                deleteFileIfOwned(previousPath)
             }
             dest.absolutePath
         }.getOrNull()

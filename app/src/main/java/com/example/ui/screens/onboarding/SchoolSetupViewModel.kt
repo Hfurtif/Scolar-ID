@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AcademicYearDefaults
+import com.example.data.model.BackupRestoreMode
+import com.example.data.model.BackupSummary
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -28,6 +30,11 @@ data class SchoolSetupUiState(
     val classrooms: List<ClassroomEntity> = emptyList(),
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
+    val isBackupBusy: Boolean = false,
+    val lastBackupAt: Long = 0L,
+    val pendingBackupUri: Uri? = null,
+    val pendingBackupSummary: BackupSummary? = null,
+    val showReplaceConfirmDialog: Boolean = false,
     val previewBack: Boolean = false,
     val previewRectoBitmap: Bitmap? = null,
     val previewVersoBitmap: Bitmap? = null,
@@ -46,19 +53,21 @@ class SchoolSetupViewModel(
     private val _uiState = MutableStateFlow(SchoolSetupUiState())
     val uiState: StateFlow<SchoolSetupUiState> = _uiState.asStateFlow()
 
+    private var lastObservedDbUpdatedAt: Long = -1L
+
     init {
         viewModelScope.launch {
             repository.observeSchoolProfile(schoolId).collect { loaded ->
                 val current = loaded ?: SchoolProfileEntity(schoolId = schoolId)
                 _uiState.update { state ->
-                    val effective = if (state.profile == null) {
-                        current
-                    } else if (!state.isSaving && current.lastSyncedAt > (state.profile.lastSyncedAt)) {
-                        current
+                    val shouldReplaceDraft = state.profile == null ||
+                        (!state.isSaving && current.updatedAt > lastObservedDbUpdatedAt)
+                    if (shouldReplaceDraft) {
+                        lastObservedDbUpdatedAt = current.updatedAt
+                        state.copy(profile = current, isLoading = false)
                     } else {
-                        state.profile
+                        state.copy(isLoading = false)
                     }
-                    state.copy(profile = effective, isLoading = false)
                 }
                 refreshPreview()
             }
@@ -67,6 +76,11 @@ class SchoolSetupViewModel(
             repository.observeClassrooms(schoolId).collect { classes ->
                 _uiState.update { it.copy(classrooms = classes) }
                 refreshPreview()
+            }
+        }
+        viewModelScope.launch {
+            repository.lastBackupAt.collect { timestamp ->
+                _uiState.update { it.copy(lastBackupAt = timestamp) }
             }
         }
     }
@@ -132,8 +146,8 @@ class SchoolSetupViewModel(
             }
             _uiState.update { state ->
                 val updated = when (target) {
-                    PendingCropTarget.LOGO -> currentProfile.copy(logoPath = path, driveLogoFileId = null)
-                    PendingCropTarget.SIGNATURE -> currentProfile.copy(signaturePath = path, driveSignatureFileId = null)
+                    PendingCropTarget.LOGO -> currentProfile.copy(logoPath = path)
+                    PendingCropTarget.SIGNATURE -> currentProfile.copy(signaturePath = path)
                 }
                 state.copy(
                     profile = updated,
@@ -149,7 +163,7 @@ class SchoolSetupViewModel(
     fun removeSignature() {
         val current = _uiState.value.profile ?: return
         repository.mediaStorage.deleteFileIfOwned(current.signaturePath)
-        updateProfile { it.copy(signaturePath = null, driveSignatureFileId = null) }
+        updateProfile { it.copy(signaturePath = null) }
     }
 
     fun addClassroom(level: String, name: String) {
@@ -207,7 +221,7 @@ class SchoolSetupViewModel(
                         it.copy(
                             isSaving = false,
                             profile = profile.copy(isSetupComplete = true),
-                            successMessage = "Paramètres enregistrés localement et mis en file pour Google Drive."
+                            successMessage = "Paramètres enregistrés localement avec succès."
                         )
                     }
                     onSuccess()
@@ -223,9 +237,122 @@ class SchoolSetupViewModel(
         }
     }
 
-    fun logout(clearLocalData: Boolean = false) {
+    // --- Sauvegarde et restauration manuelle (ZIP) ---
+
+    fun suggestedBackupFileName(): String {
+        val name = _uiState.value.profile?.name.orEmpty()
+        return repository.buildSuggestedBackupFileName(name)
+    }
+
+    fun exportBackup(targetUri: Uri) {
         viewModelScope.launch {
-            repository.logout(clearLocalData)
+            _uiState.update { it.copy(isBackupBusy = true, errorMessage = null, successMessage = null) }
+            repository.exportBackupToUri(schoolId, targetUri)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            successMessage = "Sauvegarde ZIP exportée avec succès (données + photos)."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            errorMessage = err.message ?: "Impossible d'exporter la sauvegarde ZIP."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun onBackupFilePicked(sourceUri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true, errorMessage = null, successMessage = null) }
+            repository.inspectBackupZip(sourceUri)
+                .onSuccess { summary ->
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            pendingBackupUri = sourceUri,
+                            pendingBackupSummary = summary,
+                            showReplaceConfirmDialog = false
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            pendingBackupUri = null,
+                            pendingBackupSummary = null,
+                            errorMessage = err.message ?: "Impossible de lire ce fichier de sauvegarde."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissPendingBackup() {
+        _uiState.update {
+            it.copy(
+                pendingBackupUri = null,
+                pendingBackupSummary = null,
+                showReplaceConfirmDialog = false
+            )
+        }
+    }
+
+    fun requestReplaceRestore() {
+        _uiState.update { it.copy(showReplaceConfirmDialog = true) }
+    }
+
+    fun dismissReplaceConfirm() {
+        _uiState.update { it.copy(showReplaceConfirmDialog = false) }
+    }
+
+    fun confirmRestore(mode: BackupRestoreMode) {
+        val uri = _uiState.value.pendingBackupUri ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBackupBusy = true,
+                    showReplaceConfirmDialog = false,
+                    errorMessage = null,
+                    successMessage = null
+                )
+            }
+            repository.restoreBackupFromZip(schoolId, uri, mode)
+                .onSuccess { report ->
+                    val summaryMsg = when (report.mode) {
+                        BackupRestoreMode.REPLACE ->
+                            "Sauvegarde restaurée : ${report.importedClassrooms} classe(s), " +
+                                "${report.importedStudents} élève(s), ${report.importedTeachers} enseignant(s)."
+                        BackupRestoreMode.MERGE ->
+                            "Fusion terminée : +${report.importedClassrooms} classe(s), " +
+                                "+${report.importedStudents} élève(s), +${report.importedTeachers} enseignant(s) " +
+                                "(${report.skippedStudents + report.skippedTeachers} doublon(s) ignoré(s))."
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            pendingBackupUri = null,
+                            pendingBackupSummary = null,
+                            successMessage = summaryMsg
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBackupBusy = false,
+                            pendingBackupUri = null,
+                            pendingBackupSummary = null,
+                            errorMessage = err.message ?: "Erreur lors de la restauration de la sauvegarde."
+                        )
+                    }
+                }
         }
     }
 

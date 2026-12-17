@@ -8,8 +8,6 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.ClassroomEntity
-import com.example.data.model.PendingDriveDeletionEntity
-import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
@@ -19,11 +17,9 @@ import com.example.data.model.TeacherEntity
         SchoolProfileEntity::class,
         ClassroomEntity::class,
         StudentEntity::class,
-        TeacherEntity::class,
-        PendingDriveUploadEntity::class,
-        PendingDriveDeletionEntity::class
+        TeacherEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -142,6 +138,173 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migration sans perte (v5 -> v6) : supprime les tables et colonnes Google Drive
+         * tout en conservant intégralement l'école, les classes, les élèves et les enseignants.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `pending_drive_uploads`")
+                db.execSQL("DROP TABLE IF EXISTS `pending_drive_deletions`")
+
+                // 1. Recréation propre de school_profiles sans les colonnes Drive
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `school_profiles_new` (
+                        `schoolId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `logoPath` TEXT,
+                        `motto` TEXT NOT NULL,
+                        `countryCode` TEXT NOT NULL,
+                        `cityAddress` TEXT NOT NULL,
+                        `phones` TEXT NOT NULL,
+                        `email` TEXT NOT NULL,
+                        `website` TEXT NOT NULL,
+                        `directorName` TEXT NOT NULL,
+                        `directorTitle` TEXT NOT NULL,
+                        `signaturePath` TEXT,
+                        `academicYear` TEXT NOT NULL,
+                        `matriculePrefix` TEXT NOT NULL,
+                        `teacherMatriculePrefix` TEXT NOT NULL,
+                        `cardTemplate` TEXT NOT NULL,
+                        `primaryColorHex` TEXT NOT NULL,
+                        `accentColorHex` TEXT NOT NULL,
+                        `teacherAccentColorHex` TEXT NOT NULL,
+                        `isSetupComplete` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`schoolId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `school_profiles_new` (
+                        `schoolId`, `name`, `logoPath`, `motto`, `countryCode`, `cityAddress`,
+                        `phones`, `email`, `website`, `directorName`, `directorTitle`,
+                        `signaturePath`, `academicYear`, `matriculePrefix`, `teacherMatriculePrefix`,
+                        `cardTemplate`, `primaryColorHex`, `accentColorHex`, `teacherAccentColorHex`,
+                        `isSetupComplete`, `updatedAt`
+                    )
+                    SELECT
+                        `schoolId`, `name`, `logoPath`, `motto`, `countryCode`, `cityAddress`,
+                        `phones`, `email`, `website`, `directorName`, `directorTitle`,
+                        `signaturePath`, `academicYear`, `matriculePrefix`, `teacherMatriculePrefix`,
+                        `cardTemplate`, `primaryColorHex`, `accentColorHex`, `teacherAccentColorHex`,
+                        `isSetupComplete`, `updatedAt`
+                    FROM `school_profiles`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `school_profiles`")
+                db.execSQL("ALTER TABLE `school_profiles_new` RENAME TO `school_profiles`")
+
+                // 2. Recréation propre de classrooms sans driveSnapshotFileId
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `classrooms_new` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `level` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `classrooms_new` (`id`, `schoolId`, `level`, `name`, `createdAt`, `updatedAt`)
+                    SELECT `id`, `schoolId`, `level`, `name`, `createdAt`, `updatedAt`
+                    FROM `classrooms`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `classrooms`")
+                db.execSQL("ALTER TABLE `classrooms_new` RENAME TO `classrooms`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_classrooms_schoolId` ON `classrooms` (`schoolId`)")
+
+                // 3. Recréation propre de students sans drivePhotoFileId
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `students_new` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `classroomId` TEXT NOT NULL,
+                        `lastName` TEXT NOT NULL,
+                        `firstName` TEXT NOT NULL,
+                        `birthDateAndPlace` TEXT NOT NULL,
+                        `matricule` TEXT NOT NULL,
+                        `parentContact` TEXT NOT NULL,
+                        `sex` TEXT NOT NULL,
+                        `photoPath` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `students_new` (
+                        `id`, `schoolId`, `classroomId`, `lastName`, `firstName`,
+                        `birthDateAndPlace`, `matricule`, `parentContact`, `sex`,
+                        `photoPath`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        `id`, `schoolId`, `classroomId`, `lastName`, `firstName`,
+                        `birthDateAndPlace`, `matricule`, `parentContact`, `sex`,
+                        `photoPath`, `createdAt`, `updatedAt`
+                    FROM `students`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `students`")
+                db.execSQL("ALTER TABLE `students_new` RENAME TO `students`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_students_schoolId` ON `students` (`schoolId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_students_classroomId` ON `students` (`classroomId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_students_schoolId_matricule` ON `students` (`schoolId`, `matricule`)")
+
+                // 4. Recréation propre de teachers sans drivePhotoFileId
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `teachers_new` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `lastName` TEXT NOT NULL,
+                        `firstName` TEXT NOT NULL,
+                        `birthDateAndPlace` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `subjects` TEXT NOT NULL,
+                        `matricule` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `sex` TEXT NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `photoPath` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `teachers_new` (
+                        `id`, `schoolId`, `lastName`, `firstName`, `birthDateAndPlace`,
+                        `role`, `subjects`, `matricule`, `phone`, `sex`,
+                        `startDate`, `photoPath`, `createdAt`, `updatedAt`
+                    )
+                    SELECT
+                        `id`, `schoolId`, `lastName`, `firstName`, `birthDateAndPlace`,
+                        `role`, `subjects`, `matricule`, `phone`, `sex`,
+                        `startDate`, `photoPath`, `createdAt`, `updatedAt`
+                    FROM `teachers`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `teachers`")
+                db.execSQL("ALTER TABLE `teachers_new` RENAME TO `teachers`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_teachers_schoolId` ON `teachers` (`schoolId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_teachers_schoolId_matricule` ON `teachers` (`schoolId`, `matricule`)")
+            }
+        }
+
         val MIGRATION_1_3 = object : Migration(1, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_1_2.migrate(db)
@@ -188,6 +351,34 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_6 = object : Migration(4, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5.migrate(db)
+                MIGRATION_5_6.migrate(db)
+            }
+        }
+
+        val MIGRATION_3_6 = object : Migration(3, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_5.migrate(db)
+                MIGRATION_5_6.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_6 = object : Migration(2, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_5.migrate(db)
+                MIGRATION_5_6.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_6 = object : Migration(1, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_5.migrate(db)
+                MIGRATION_5_6.migrate(db)
+            }
+        }
+
         private fun addColumnIfMissing(
             db: SupportSQLiteDatabase,
             tableName: String,
@@ -220,12 +411,17 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
+                        MIGRATION_5_6,
                         MIGRATION_1_3,
                         MIGRATION_2_4,
                         MIGRATION_1_4,
                         MIGRATION_3_5,
                         MIGRATION_2_5,
-                        MIGRATION_1_5
+                        MIGRATION_1_5,
+                        MIGRATION_4_6,
+                        MIGRATION_3_6,
+                        MIGRATION_2_6,
+                        MIGRATION_1_6
                     )
                     .build()
                     .also { INSTANCE = it }

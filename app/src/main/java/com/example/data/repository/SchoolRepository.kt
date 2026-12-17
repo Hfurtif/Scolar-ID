@@ -1,33 +1,26 @@
 package com.example.data.repository
 
 import android.net.Uri
+import com.example.data.backup.LocalBackupManager
 import com.example.data.local.MediaStorageManager
 import com.example.data.local.ScolarIdDao
 import com.example.data.local.SessionManager
 import com.example.data.model.AcademicYearDefaults
+import com.example.data.model.BackupRestoreMode
+import com.example.data.model.BackupRestoreResult
+import com.example.data.model.BackupSummary
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.ClassroomSummary
 import com.example.data.model.DashboardStats
-import com.example.data.model.DriveSyncUiState
 import com.example.data.model.ExistingStudentAction
-import com.example.data.model.GoogleUserSession
 import com.example.data.model.ImportCandidate
-import com.example.data.model.PendingDriveDeletionEntity
-import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.SexUtils
 import com.example.data.model.StudentEntity
-import com.example.data.model.SyncConflictResolution
 import com.example.data.model.TeacherEntity
-import com.example.data.remote.DriveFolderHierarchy
-import com.example.data.remote.DriveSyncManager
-import com.example.data.remote.GoogleSignInAccountInfo
-import com.example.data.remote.PendingUploadTypes
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
-import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -37,84 +30,46 @@ data class BatchPhotoImportReport(
 )
 
 /**
- * Référentiel centralisé offline-first gérant la session Google, la copie locale Room
- * et la synchronisation automatique avec Google Drive (dossier `Cartes scolaires`).
+ * Référentiel centralisé 100 % local gérant la base Room, les médias internes
+ * et l'export / restauration manuelle par archive ZIP.
  */
 class SchoolRepository(
     private val dao: ScolarIdDao,
     private val sessionManager: SessionManager,
     val mediaStorage: MediaStorageManager,
-    val driveSyncManager: DriveSyncManager
+    private val localBackupManager: LocalBackupManager
 ) {
     val activeSchoolId: Flow<String?> = sessionManager.currentSchoolId
-    val syncState: StateFlow<DriveSyncUiState> = driveSyncManager.syncState
+    val lastBackupAt: Flow<Long> = sessionManager.lastBackupAt
 
-    // --- Authentification Google & Synchronisation initiale Drive ---
-
-    suspend fun completeGoogleLogin(
-        account: GoogleSignInAccountInfo,
-        driveAccessToken: String?
-    ): Result<String> {
-        val existingProfile = dao.getSchoolProfile(account.schoolId)
-        if (existingProfile == null) {
-            dao.upsertSchoolProfile(
-                SchoolProfileEntity(
-                    schoolId = account.schoolId,
-                    googleEmail = account.email,
-                    email = account.email,
-                    isSetupComplete = false,
-                    pendingSync = true
-                )
-            )
-        } else if (existingProfile.googleEmail != account.email) {
-            dao.upsertSchoolProfile(existingProfile.copy(googleEmail = account.email))
+    /**
+     * Garantit l'existence d'un identifiant d'école local actif dès le premier lancement,
+     * ou réutilise automatiquement l'école déjà présente en base Room lors d'une mise à jour.
+     */
+    suspend fun ensureActiveLocalSchool(): String {
+        val storedId = sessionManager.currentSchoolId.firstOrNull()
+        if (!storedId.isNullOrBlank()) {
+            val profile = dao.getSchoolProfile(storedId)
+            if (profile != null) {
+                return storedId
+            }
         }
 
-        sessionManager.setSession(
-            GoogleUserSession(
-                schoolId = account.schoolId,
-                email = account.email,
-                displayName = account.displayName
+        val existingAny = dao.getAnySchoolProfile()
+        if (existingAny != null) {
+            sessionManager.setActiveSchoolId(existingAny.schoolId)
+            return existingAny.schoolId
+        }
+
+        val localUuid = UUID.randomUUID().toString()
+        dao.upsertSchoolProfile(
+            SchoolProfileEntity(
+                schoolId = localUuid,
+                isSetupComplete = false
             )
         )
-
-        // Créer l'arborescence « Cartes scolaires » ou restaurer les données existantes depuis Drive
-        driveSyncManager.syncNow(
-            schoolId = account.schoolId,
-            explicitAccessToken = driveAccessToken,
-            isInitialLoginRestore = true
-        )
-        return Result.success(account.schoolId)
-    }
-
-    suspend fun syncWithDriveNow(schoolId: String, explicitAccessToken: String? = null): Result<Unit> {
-        return driveSyncManager.syncNow(
-            schoolId = schoolId,
-            explicitAccessToken = explicitAccessToken,
-            isInitialLoginRestore = false
-        )
-    }
-
-    suspend fun resolveDriveConflict(
-        schoolId: String,
-        resolution: SyncConflictResolution,
-        explicitAccessToken: String? = null
-    ): Result<Unit> {
-        return driveSyncManager.resolveConflict(
-            schoolId = schoolId,
-            resolution = resolution,
-            explicitAccessToken = explicitAccessToken
-        )
-    }
-
-    suspend fun logout(clearLocalData: Boolean = false) {
-        val activeId = sessionManager.currentSchoolId.firstOrNull()
-        if (clearLocalData && !activeId.isNullOrBlank()) {
-            dao.wipeLocalSchoolData(activeId)
-            mediaStorage.deleteSchoolDirectory(activeId)
-        }
-        driveSyncManager.authHelper.signOut()
-        sessionManager.clearSession()
+        sessionManager.setActiveSchoolId(localUuid)
+        return localUuid
     }
 
     // --- Profil École ---
@@ -133,50 +88,304 @@ class SchoolRepository(
             return Result.failure(IllegalArgumentException("Le logo de l'établissement est obligatoire pour générer les cartes."))
         }
 
-        val existing = dao.getSchoolProfile(profile.schoolId)
         val now = System.currentTimeMillis()
-        val updatedProfile = profile.copy(
-            pendingSync = true,
-            updatedAt = now
-        )
-        dao.upsertSchoolProfile(updatedProfile)
-
-        // Si le logo a changé ou n'a pas encore été envoyé sur Drive, le mettre en file d'attente dans `Logo`
-        val logoChanged = existing?.logoPath != updatedProfile.logoPath || updatedProfile.driveLogoFileId.isNullOrBlank()
-        if (logoChanged && !updatedProfile.logoPath.isNullOrBlank()) {
-            val ext = updatedProfile.logoPath.substringAfterLast('.', "png")
-            enqueueFileUpload(
-                schoolId = updatedProfile.schoolId,
-                localFilePath = updatedProfile.logoPath,
-                driveSubfolder = DriveFolderHierarchy.SUBFOLDER_LOGO,
-                remoteFileName = "logo_ecole.$ext",
-                mimeType = if (ext.equals("png", true)) "image/png" else "image/jpeg",
-                entityType = PendingUploadTypes.LOGO,
-                entityId = updatedProfile.schoolId,
-                existingDriveFileId = updatedProfile.driveLogoFileId
-            )
-        }
-
-        // Si la signature a changé, la mettre en file d'attente dans `Logo`
-        val signatureChanged =
-            (existing?.signaturePath != updatedProfile.signaturePath || updatedProfile.driveSignatureFileId.isNullOrBlank()) &&
-                !updatedProfile.signaturePath.isNullOrBlank()
-        if (signatureChanged && !updatedProfile.signaturePath.isNullOrBlank()) {
-            val ext = updatedProfile.signaturePath.substringAfterLast('.', "png")
-            enqueueFileUpload(
-                schoolId = updatedProfile.schoolId,
-                localFilePath = updatedProfile.signaturePath,
-                driveSubfolder = DriveFolderHierarchy.SUBFOLDER_LOGO,
-                remoteFileName = "signature_direction.$ext",
-                mimeType = if (ext.equals("png", true)) "image/png" else "image/jpeg",
-                entityType = PendingUploadTypes.SIGNATURE,
-                entityId = updatedProfile.schoolId,
-                existingDriveFileId = updatedProfile.driveSignatureFileId
-            )
-        }
-
-        driveSyncManager.triggerBackgroundSync(updatedProfile.schoolId)
+        dao.upsertSchoolProfile(profile.copy(updatedAt = now))
         return Result.success(Unit)
+    }
+
+    // --- Sauvegarde & Restauration manuelle (ZIP) ---
+
+    fun buildSuggestedBackupFileName(schoolName: String): String =
+        localBackupManager.buildDefaultBackupFileName(schoolName)
+
+    suspend fun exportBackupToUri(schoolId: String, targetUri: Uri): Result<Long> {
+        val profile = dao.getSchoolProfile(schoolId)
+            ?: return Result.failure(IllegalStateException("Aucun profil d'établissement trouvé."))
+        val classrooms = dao.getClassrooms(schoolId)
+        val students = dao.getStudentsBySchool(schoolId)
+        val teachers = dao.getTeachersBySchool(schoolId)
+
+        return localBackupManager.exportBackupToUri(
+            targetUri = targetUri,
+            profile = profile,
+            classrooms = classrooms,
+            students = students,
+            teachers = teachers
+        ).onSuccess { exportedAt ->
+            sessionManager.setLastBackupAt(exportedAt)
+        }
+    }
+
+    suspend fun inspectBackupZip(sourceUri: Uri): Result<BackupSummary> =
+        localBackupManager.inspectBackupZip(sourceUri)
+
+    suspend fun restoreBackupFromZip(
+        schoolId: String,
+        sourceUri: Uri,
+        mode: BackupRestoreMode
+    ): Result<BackupRestoreResult> {
+        val extracted = localBackupManager.extractBackupZip(sourceUri, targetSchoolId = schoolId)
+            .getOrElse { return Result.failure(it) }
+
+        return try {
+            val data = extracted.data
+            when (mode) {
+                BackupRestoreMode.REPLACE -> {
+                    mediaStorage.deleteSchoolDirectory(schoolId)
+
+                    val restoredLogoPath = extracted.resolveMediaFile(data.logoZipEntry)?.let { file ->
+                        mediaStorage.copyLocalFileToSchoolMedia(
+                            schoolId = schoolId,
+                            sourceFile = file,
+                            subFolder = "school",
+                            fileNamePrefix = "logo"
+                        )
+                    }
+                    val restoredSignaturePath = extracted.resolveMediaFile(data.signatureZipEntry)?.let { file ->
+                        mediaStorage.copyLocalFileToSchoolMedia(
+                            schoolId = schoolId,
+                            sourceFile = file,
+                            subFolder = "school",
+                            fileNamePrefix = "signature"
+                        )
+                    }
+
+                    val now = System.currentTimeMillis()
+                    val restoredProfile = data.profile.copy(
+                        schoolId = schoolId,
+                        logoPath = restoredLogoPath,
+                        signaturePath = restoredSignaturePath,
+                        isSetupComplete = data.profile.isSetupComplete || data.profile.name.isNotBlank(),
+                        updatedAt = now
+                    )
+
+                    val validClassroomIds = data.classrooms.map { it.id }.toSet()
+                    val seenStudentMatricules = mutableSetOf<String>()
+                    val restoredStudents = mutableListOf<StudentEntity>()
+                    var skippedStudents = 0
+
+                    for (st in data.students) {
+                        val mat = st.matricule.trim().uppercase(Locale.ROOT)
+                        if (mat.isBlank() || !seenStudentMatricules.add(mat) || !validClassroomIds.contains(st.classroomId)) {
+                            skippedStudents++
+                            continue
+                        }
+                        val zipEntry = data.studentPhotoZipEntries[st.id]
+                        val photoPath = extracted.resolveMediaFile(zipEntry)?.let { file ->
+                            mediaStorage.copyLocalFileToSchoolMedia(
+                                schoolId = schoolId,
+                                sourceFile = file,
+                                subFolder = "students",
+                                fileNamePrefix = "stu"
+                            )
+                        }
+                        restoredStudents.add(
+                            st.copy(
+                                schoolId = schoolId,
+                                matricule = mat,
+                                photoPath = photoPath
+                            )
+                        )
+                    }
+
+                    val seenTeacherMatricules = mutableSetOf<String>()
+                    val restoredTeachers = mutableListOf<TeacherEntity>()
+                    var skippedTeachers = 0
+
+                    for (teacher in data.teachers) {
+                        val mat = teacher.matricule.trim().uppercase(Locale.ROOT)
+                        if (mat.isBlank() || !seenTeacherMatricules.add(mat)) {
+                            skippedTeachers++
+                            continue
+                        }
+                        val zipEntry = data.teacherPhotoZipEntries[teacher.id]
+                        val photoPath = extracted.resolveMediaFile(zipEntry)?.let { file ->
+                            mediaStorage.copyLocalFileToSchoolMedia(
+                                schoolId = schoolId,
+                                sourceFile = file,
+                                subFolder = "teachers",
+                                fileNamePrefix = "ens"
+                            )
+                        }
+                        restoredTeachers.add(
+                            teacher.copy(
+                                schoolId = schoolId,
+                                matricule = mat,
+                                photoPath = photoPath
+                            )
+                        )
+                    }
+
+                    dao.replaceAllLocalSchoolData(
+                        profile = restoredProfile,
+                        classrooms = data.classrooms,
+                        students = restoredStudents,
+                        teachers = restoredTeachers
+                    )
+                    sessionManager.setActiveSchoolId(schoolId)
+
+                    Result.success(
+                        BackupRestoreResult(
+                            mode = BackupRestoreMode.REPLACE,
+                            schoolName = restoredProfile.name,
+                            importedClassrooms = data.classrooms.size,
+                            importedStudents = restoredStudents.size,
+                            skippedStudents = skippedStudents,
+                            importedTeachers = restoredTeachers.size,
+                            skippedTeachers = skippedTeachers
+                        )
+                    )
+                }
+
+                BackupRestoreMode.MERGE -> {
+                    val currentProfile = dao.getSchoolProfile(schoolId)
+                    val now = System.currentTimeMillis()
+                    val mergedProfile = if (currentProfile == null || !currentProfile.isSetupComplete) {
+                        val logo = currentProfile?.logoPath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.logoZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "logo")
+                            }
+                        val signature = currentProfile?.signaturePath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.signatureZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "signature")
+                            }
+                        data.profile.copy(
+                            schoolId = schoolId,
+                            logoPath = logo,
+                            signaturePath = signature,
+                            isSetupComplete = data.profile.isSetupComplete || data.profile.name.isNotBlank(),
+                            updatedAt = now
+                        )
+                    } else {
+                        val logo = currentProfile.logoPath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.logoZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "logo")
+                            }
+                        val signature = currentProfile.signaturePath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.signatureZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "signature")
+                            }
+                        currentProfile.copy(
+                            logoPath = logo,
+                            signaturePath = signature,
+                            motto = currentProfile.motto.ifBlank { data.profile.motto },
+                            cityAddress = currentProfile.cityAddress.ifBlank { data.profile.cityAddress },
+                            phones = currentProfile.phones.ifBlank { data.profile.phones },
+                            email = currentProfile.email.ifBlank { data.profile.email },
+                            website = currentProfile.website.ifBlank { data.profile.website },
+                            directorName = currentProfile.directorName.ifBlank { data.profile.directorName },
+                            updatedAt = now
+                        )
+                    }
+
+                    val existingClassrooms = dao.getClassrooms(schoolId)
+                    val classByName = existingClassrooms.associateBy {
+                        it.name.trim().lowercase(Locale.ROOT)
+                    }.toMutableMap()
+                    val classroomIdMap = mutableMapOf<String, String>()
+                    val newClassrooms = mutableListOf<ClassroomEntity>()
+
+                    for (cls in data.classrooms) {
+                        val key = cls.name.trim().lowercase(Locale.ROOT)
+                        val match = classByName[key]
+                        if (match != null) {
+                            classroomIdMap[cls.id] = match.id
+                        } else {
+                            val newId = if (existingClassrooms.none { it.id == cls.id }) {
+                                cls.id
+                            } else {
+                                UUID.randomUUID().toString()
+                            }
+                            val created = cls.copy(id = newId, schoolId = schoolId)
+                            classByName[key] = created
+                            classroomIdMap[cls.id] = newId
+                            newClassrooms.add(created)
+                        }
+                    }
+
+                    val existingStudentMatricules = getAllExistingMatricules(schoolId).toMutableSet()
+                    val existingStudentIds = dao.getStudentsBySchool(schoolId).map { it.id }.toMutableSet()
+                    val newStudents = mutableListOf<StudentEntity>()
+                    var skippedStudents = 0
+
+                    for (st in data.students) {
+                        val mat = st.matricule.trim().uppercase(Locale.ROOT)
+                        val mappedClassId = classroomIdMap[st.classroomId]
+                        if (mat.isBlank() || mappedClassId == null || existingStudentMatricules.contains(mat)) {
+                            skippedStudents++
+                            continue
+                        }
+                        existingStudentMatricules.add(mat)
+                        val newStudentId = if (!existingStudentIds.contains(st.id)) st.id else UUID.randomUUID().toString()
+                        existingStudentIds.add(newStudentId)
+
+                        val photoPath = extracted.resolveMediaFile(data.studentPhotoZipEntries[st.id])?.let { file ->
+                            mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "students", "stu")
+                        }
+                        newStudents.add(
+                            st.copy(
+                                id = newStudentId,
+                                schoolId = schoolId,
+                                classroomId = mappedClassId,
+                                matricule = mat,
+                                photoPath = photoPath
+                            )
+                        )
+                    }
+
+                    val existingTeacherMatricules = getAllExistingTeacherMatricules(schoolId).toMutableSet()
+                    val existingTeacherIds = dao.getTeachersBySchool(schoolId).map { it.id }.toMutableSet()
+                    val newTeachers = mutableListOf<TeacherEntity>()
+                    var skippedTeachers = 0
+
+                    for (teacher in data.teachers) {
+                        val mat = teacher.matricule.trim().uppercase(Locale.ROOT)
+                        if (mat.isBlank() || existingTeacherMatricules.contains(mat)) {
+                            skippedTeachers++
+                            continue
+                        }
+                        existingTeacherMatricules.add(mat)
+                        val newTeacherId = if (!existingTeacherIds.contains(teacher.id)) teacher.id else UUID.randomUUID().toString()
+                        existingTeacherIds.add(newTeacherId)
+
+                        val photoPath = extracted.resolveMediaFile(data.teacherPhotoZipEntries[teacher.id])?.let { file ->
+                            mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "teachers", "ens")
+                        }
+                        newTeachers.add(
+                            teacher.copy(
+                                id = newTeacherId,
+                                schoolId = schoolId,
+                                matricule = mat,
+                                photoPath = photoPath
+                            )
+                        )
+                    }
+
+                    dao.mergeLocalSchoolData(
+                        profile = mergedProfile,
+                        newClassrooms = newClassrooms,
+                        newStudents = newStudents,
+                        newTeachers = newTeachers
+                    )
+
+                    Result.success(
+                        BackupRestoreResult(
+                            mode = BackupRestoreMode.MERGE,
+                            schoolName = data.profile.name.ifBlank { mergedProfile.name },
+                            importedClassrooms = newClassrooms.size,
+                            importedStudents = newStudents.size,
+                            skippedStudents = skippedStudents,
+                            importedTeachers = newTeachers.size,
+                            skippedTeachers = skippedTeachers
+                        )
+                    )
+                }
+            }
+        } catch (err: Exception) {
+            Result.failure(err)
+        } finally {
+            extracted.cleanup()
+        }
     }
 
     // --- Classes ---
@@ -250,8 +459,6 @@ class SchoolRepository(
                 updatedAt = now
             )
         )
-        dao.markProfilePendingSync(schoolId, true, now)
-        driveSyncManager.triggerBackgroundSync(schoolId)
         return Result.success(id)
     }
 
@@ -280,8 +487,6 @@ class SchoolRepository(
                 updatedAt = now
             )
         )
-        dao.markProfilePendingSync(schoolId, true, now)
-        driveSyncManager.triggerBackgroundSync(schoolId)
         return Result.success(Unit)
     }
 
@@ -292,28 +497,9 @@ class SchoolRepository(
         val students = dao.getStudentsByClassroom(schoolId, classroom.id)
         students.forEach { st ->
             mediaStorage.deleteFileIfOwned(st.photoPath)
-            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.STUDENT_PHOTO, st.id)
-            if (!st.drivePhotoFileId.isNullOrBlank()) {
-                dao.upsertPendingDeletion(
-                    PendingDriveDeletionEntity(
-                        schoolId = schoolId,
-                        driveFileId = st.drivePhotoFileId
-                    )
-                )
-            }
-        }
-        if (!classroom.driveSnapshotFileId.isNullOrBlank()) {
-            dao.upsertPendingDeletion(
-                PendingDriveDeletionEntity(
-                    schoolId = schoolId,
-                    driveFileId = classroom.driveSnapshotFileId
-                )
-            )
         }
         dao.deleteStudentsByClassroom(schoolId, classroom.id)
         dao.deleteClassroom(classroom)
-        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-        driveSyncManager.triggerBackgroundSync(schoolId)
         return Result.success(Unit)
     }
 
@@ -334,9 +520,6 @@ class SchoolRepository(
     suspend fun getAllExistingMatricules(schoolId: String): Set<String> =
         dao.getAllMatricules(schoolId).map { it.trim().uppercase(Locale.ROOT) }.toSet()
 
-    /**
-     * Génère un matricule unique avec le préfixe configuré par l'école (calculé selon l'année en cours).
-     */
     suspend fun generateNextMatricule(schoolId: String, customPrefix: String? = null): String {
         val profile = dao.getSchoolProfile(schoolId)
         val prefix = (customPrefix ?: profile?.matriculePrefix ?: AcademicYearDefaults.defaultMatriculePrefix()).trim()
@@ -381,7 +564,6 @@ class SchoolRepository(
             matricule = cleanMatricule,
             parentContact = cleanParent,
             sex = SexUtils.normalizeSex(student.sex),
-            drivePhotoFileId = existing?.drivePhotoFileId ?: student.drivePhotoFileId,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -391,45 +573,13 @@ class SchoolRepository(
         } else {
             dao.updateStudent(normalized)
         }
-
-        // Mettre la photo de l'élève en file d'attente Drive dans `Photos` si nouvelle/modifiée
-        val photoChanged = (existing?.photoPath != normalized.photoPath || normalized.drivePhotoFileId.isNullOrBlank()) &&
-            !normalized.photoPath.isNullOrBlank()
-        if (photoChanged && !normalized.photoPath.isNullOrBlank()) {
-            val safeMat = sanitizeFilename(cleanMatricule)
-            val ext = normalized.photoPath.substringAfterLast('.', "jpg")
-            enqueueFileUpload(
-                schoolId = normalized.schoolId,
-                localFilePath = normalized.photoPath,
-                driveSubfolder = DriveFolderHierarchy.SUBFOLDER_PHOTOS,
-                remoteFileName = "$safeMat.$ext",
-                mimeType = if (ext.equals("png", true)) "image/png" else "image/jpeg",
-                entityType = PendingUploadTypes.STUDENT_PHOTO,
-                entityId = normalized.id,
-                existingDriveFileId = normalized.drivePhotoFileId
-            )
-        }
-
-        dao.markProfilePendingSync(normalized.schoolId, true, now)
-        driveSyncManager.triggerBackgroundSync(normalized.schoolId)
         return Result.success(normalized.id)
     }
 
     suspend fun deleteStudent(schoolId: String, student: StudentEntity) {
         if (student.schoolId == schoolId) {
             mediaStorage.deleteFileIfOwned(student.photoPath)
-            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.STUDENT_PHOTO, student.id)
-            if (!student.drivePhotoFileId.isNullOrBlank()) {
-                dao.upsertPendingDeletion(
-                    PendingDriveDeletionEntity(
-                        schoolId = schoolId,
-                        driveFileId = student.drivePhotoFileId
-                    )
-                )
-            }
             dao.deleteStudent(schoolId, student.id)
-            dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-            driveSyncManager.triggerBackgroundSync(schoolId)
         }
     }
 
@@ -458,7 +608,6 @@ class SchoolRepository(
                 return Result.failure(IllegalArgumentException("Certaines lignes n'ont ni nom ni prénom."))
             }
 
-            // Élève déjà présent (même Nom + Prénom + Date de naissance)
             val existingId = candidate.existingStudentId
             if (!existingId.isNullOrBlank()) {
                 if (candidate.existingAction == ExistingStudentAction.IGNORE) {
@@ -527,89 +676,9 @@ class SchoolRepository(
 
         if (toInsert.isNotEmpty()) dao.insertStudents(toInsert)
         toUpdate.forEach { dao.updateStudent(it) }
-
-        val processedCount = toInsert.size + toUpdate.size
-        if (processedCount > 0) {
-            dao.markProfilePendingSync(schoolId, true, now)
-            driveSyncManager.triggerBackgroundSync(schoolId)
-        }
-        return Result.success(processedCount)
+        return Result.success(toInsert.size + toUpdate.size)
     }
 
-    /**
-     * Enregistre une copie de la liste importée (PDF / Excel / CSV) dans le sous-dossier
-     * Google Drive `Classes` afin qu'elle soit visible et téléchargeable depuis le Drive.
-     */
-    suspend fun enqueueImportedClassListUpload(
-        schoolId: String,
-        classroomName: String,
-        sourceUri: Uri,
-        displayName: String
-    ) {
-        val copiedPath = mediaStorage.copyUriToPersistentQueueFile(
-            schoolId = schoolId,
-            uri = sourceUri,
-            subFolder = "drive_queue/classes",
-            targetFileName = displayName
-        ) ?: return
-
-        val safeClass = sanitizeFilename(classroomName.ifBlank { "classe" })
-        val safeName = sanitizeFilename(displayName)
-        val mime = when {
-            displayName.endsWith(".pdf", true) -> "application/pdf"
-            displayName.endsWith(".xlsx", true) -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            displayName.endsWith(".csv", true) -> "text/csv"
-            else -> "application/octet-stream"
-        }
-
-        enqueueFileUpload(
-            schoolId = schoolId,
-            localFilePath = copiedPath,
-            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_CLASSES,
-            remoteFileName = "${safeClass}_$safeName",
-            mimeType = mime,
-            entityType = PendingUploadTypes.CLASS_IMPORT_LIST,
-            entityId = "${safeClass}_${System.currentTimeMillis()}",
-            existingDriveFileId = null
-        )
-        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-        driveSyncManager.triggerBackgroundSync(schoolId)
-    }
-
-    /**
-     * Met en file d'attente un PDF de carte (élève individuel ou planche de classe) pour envoi
-     * dans le sous-dossier Google Drive `Cartes PDF`.
-     */
-    suspend fun enqueueGeneratedPdfUpload(
-        schoolId: String,
-        pdfFile: File,
-        remoteFileName: String
-    ) {
-        val copiedPath = mediaStorage.copyFileToPersistentQueueFile(
-            schoolId = schoolId,
-            sourceFile = pdfFile,
-            subFolder = "drive_queue/cards_pdf",
-            targetFileName = remoteFileName
-        ) ?: return
-
-        enqueueFileUpload(
-            schoolId = schoolId,
-            localFilePath = copiedPath,
-            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_CARDS_PDF,
-            remoteFileName = remoteFileName,
-            mimeType = "application/pdf",
-            entityType = PendingUploadTypes.CARD_PDF,
-            entityId = remoteFileName,
-            existingDriveFileId = null
-        )
-        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-        driveSyncManager.triggerBackgroundSync(schoolId)
-    }
-
-    /**
-     * Associe en lot des photos dont le nom de fichier correspond au matricule de l'élève
-     * (ex. EL-2026-0001.jpg -> élève ayant le matricule EL-2026-0001).
-     */
     suspend fun matchAndSaveBatchPhotos(
         schoolId: String,
         classroomId: String,
@@ -625,7 +694,6 @@ class SchoolRepository(
 
         for ((displayName, uri) in filesWithNames) {
             val baseName = displayName.substringBeforeLast('.').trim().uppercase(Locale.ROOT)
-            // Association stricte : le nom du fichier (sans extension) doit être exactement égal au matricule
             val student = byMatricule[baseName]
             if (student == null) {
                 unmatched.add(displayName)
@@ -644,26 +712,10 @@ class SchoolRepository(
                         updatedAt = now
                     )
                 )
-                val safeMat = sanitizeFilename(student.matricule)
-                enqueueFileUpload(
-                    schoolId = schoolId,
-                    localFilePath = savedPath,
-                    driveSubfolder = DriveFolderHierarchy.SUBFOLDER_PHOTOS,
-                    remoteFileName = "$safeMat.jpg",
-                    mimeType = "image/jpeg",
-                    entityType = PendingUploadTypes.STUDENT_PHOTO,
-                    entityId = student.id,
-                    existingDriveFileId = student.drivePhotoFileId
-                )
                 matched++
             } else {
                 unmatched.add(displayName)
             }
-        }
-
-        if (matched > 0) {
-            dao.markProfilePendingSync(schoolId, true, now)
-            driveSyncManager.triggerBackgroundSync(schoolId)
         }
         return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
     }
@@ -702,11 +754,9 @@ class SchoolRepository(
         dao.upsertSchoolProfile(
             current.copy(
                 teacherAccentColorHex = hexColor,
-                pendingSync = true,
                 updatedAt = now
             )
         )
-        driveSyncManager.triggerBackgroundSync(schoolId)
     }
 
     suspend fun saveTeacher(teacher: TeacherEntity): Result<String> {
@@ -740,7 +790,6 @@ class SchoolRepository(
             phone = teacher.phone.trim(),
             sex = SexUtils.normalizeSex(teacher.sex),
             startDate = teacher.startDate.trim(),
-            drivePhotoFileId = existing?.drivePhotoFileId ?: teacher.drivePhotoFileId,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -750,44 +799,13 @@ class SchoolRepository(
         } else {
             dao.updateTeacher(normalized)
         }
-
-        val photoChanged = (existing?.photoPath != normalized.photoPath || normalized.drivePhotoFileId.isNullOrBlank()) &&
-            !normalized.photoPath.isNullOrBlank()
-        if (photoChanged && !normalized.photoPath.isNullOrBlank()) {
-            val safeMat = sanitizeFilename(cleanMatricule)
-            val ext = normalized.photoPath.substringAfterLast('.', "jpg")
-            enqueueFileUpload(
-                schoolId = normalized.schoolId,
-                localFilePath = normalized.photoPath,
-                driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
-                remoteFileName = "ens_$safeMat.$ext",
-                mimeType = if (ext.equals("png", true)) "image/png" else "image/jpeg",
-                entityType = PendingUploadTypes.TEACHER_PHOTO,
-                entityId = normalized.id,
-                existingDriveFileId = normalized.drivePhotoFileId
-            )
-        }
-
-        dao.markProfilePendingSync(normalized.schoolId, true, now)
-        driveSyncManager.triggerBackgroundSync(normalized.schoolId)
         return Result.success(normalized.id)
     }
 
     suspend fun deleteTeacher(schoolId: String, teacher: TeacherEntity) {
         if (teacher.schoolId == schoolId) {
             mediaStorage.deleteFileIfOwned(teacher.photoPath)
-            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.TEACHER_PHOTO, teacher.id)
-            if (!teacher.drivePhotoFileId.isNullOrBlank()) {
-                dao.upsertPendingDeletion(
-                    PendingDriveDeletionEntity(
-                        schoolId = schoolId,
-                        driveFileId = teacher.drivePhotoFileId
-                    )
-                )
-            }
             dao.deleteTeacher(schoolId, teacher.id)
-            dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-            driveSyncManager.triggerBackgroundSync(schoolId)
         }
     }
 
@@ -887,73 +905,7 @@ class SchoolRepository(
 
         if (toInsert.isNotEmpty()) dao.insertTeachers(toInsert)
         toUpdate.forEach { dao.updateTeacher(it) }
-
-        val processedCount = toInsert.size + toUpdate.size
-        if (processedCount > 0) {
-            dao.markProfilePendingSync(schoolId, true, now)
-            driveSyncManager.triggerBackgroundSync(schoolId)
-        }
-        return Result.success(processedCount)
-    }
-
-    suspend fun enqueueImportedTeachersListUpload(
-        schoolId: String,
-        sourceUri: Uri,
-        displayName: String
-    ) {
-        val copiedPath = mediaStorage.copyUriToPersistentQueueFile(
-            schoolId = schoolId,
-            uri = sourceUri,
-            subFolder = "drive_queue/teachers",
-            targetFileName = displayName
-        ) ?: return
-
-        val safeName = sanitizeFilename(displayName)
-        val mime = when {
-            displayName.endsWith(".pdf", true) -> "application/pdf"
-            displayName.endsWith(".xlsx", true) -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            displayName.endsWith(".csv", true) -> "text/csv"
-            else -> "application/octet-stream"
-        }
-
-        enqueueFileUpload(
-            schoolId = schoolId,
-            localFilePath = copiedPath,
-            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
-            remoteFileName = "liste_enseignants_$safeName",
-            mimeType = mime,
-            entityType = PendingUploadTypes.TEACHER_IMPORT_LIST,
-            entityId = "teachers_list_${System.currentTimeMillis()}",
-            existingDriveFileId = null
-        )
-        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-        driveSyncManager.triggerBackgroundSync(schoolId)
-    }
-
-    suspend fun enqueueGeneratedTeacherPdfUpload(
-        schoolId: String,
-        pdfFile: File,
-        remoteFileName: String
-    ) {
-        val copiedPath = mediaStorage.copyFileToPersistentQueueFile(
-            schoolId = schoolId,
-            sourceFile = pdfFile,
-            subFolder = "drive_queue/teachers_pdf",
-            targetFileName = remoteFileName
-        ) ?: return
-
-        enqueueFileUpload(
-            schoolId = schoolId,
-            localFilePath = copiedPath,
-            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
-            remoteFileName = remoteFileName,
-            mimeType = "application/pdf",
-            entityType = PendingUploadTypes.TEACHER_PDF,
-            entityId = remoteFileName,
-            existingDriveFileId = null
-        )
-        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
-        driveSyncManager.triggerBackgroundSync(schoolId)
+        return Result.success(toInsert.size + toUpdate.size)
     }
 
     suspend fun matchAndSaveBatchTeacherPhotos(
@@ -988,65 +940,11 @@ class SchoolRepository(
                         updatedAt = now
                     )
                 )
-                val safeMat = sanitizeFilename(teacher.matricule)
-                enqueueFileUpload(
-                    schoolId = schoolId,
-                    localFilePath = savedPath,
-                    driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
-                    remoteFileName = "ens_$safeMat.jpg",
-                    mimeType = "image/jpeg",
-                    entityType = PendingUploadTypes.TEACHER_PHOTO,
-                    entityId = teacher.id,
-                    existingDriveFileId = teacher.drivePhotoFileId
-                )
                 matched++
             } else {
                 unmatched.add(displayName)
             }
         }
-
-        if (matched > 0) {
-            dao.markProfilePendingSync(schoolId, true, now)
-            driveSyncManager.triggerBackgroundSync(schoolId)
-        }
         return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
-    }
-
-    private suspend fun enqueueFileUpload(
-        schoolId: String,
-        localFilePath: String,
-        driveSubfolder: String,
-        remoteFileName: String,
-        mimeType: String,
-        entityType: String,
-        entityId: String,
-        existingDriveFileId: String?
-    ) {
-        if (entityType == PendingUploadTypes.LOGO ||
-            entityType == PendingUploadTypes.SIGNATURE ||
-            entityType == PendingUploadTypes.STUDENT_PHOTO ||
-            entityType == PendingUploadTypes.CARD_PDF ||
-            entityType == PendingUploadTypes.TEACHER_PHOTO ||
-            entityType == PendingUploadTypes.TEACHER_PDF
-        ) {
-            dao.deletePendingUploadsForEntity(schoolId, entityType, entityId)
-        }
-        dao.upsertPendingUpload(
-            PendingDriveUploadEntity(
-                id = UUID.randomUUID().toString(),
-                schoolId = schoolId,
-                localFilePath = localFilePath,
-                driveSubfolder = driveSubfolder,
-                remoteFileName = remoteFileName,
-                mimeType = mimeType,
-                entityType = entityType,
-                entityId = entityId,
-                existingDriveFileId = existingDriveFileId
-            )
-        )
-    }
-
-    private fun sanitizeFilename(raw: String): String {
-        return raw.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "fichier" }
     }
 }

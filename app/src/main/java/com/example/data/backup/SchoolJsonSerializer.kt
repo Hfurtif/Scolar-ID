@@ -1,4 +1,4 @@
-package com.example.data.remote
+package com.example.data.backup
 
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.CardTemplateType
@@ -10,38 +10,46 @@ import com.example.data.model.TeacherEntity
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class CloudSchoolBackup(
-    val updatedAt: Long,
+data class LocalSchoolBackupData(
+    val exportedAt: Long,
     val profile: SchoolProfileEntity,
     val classrooms: List<ClassroomEntity>,
     val students: List<StudentEntity>,
-    val teachers: List<TeacherEntity> = emptyList()
+    val teachers: List<TeacherEntity>,
+    val logoZipEntry: String? = null,
+    val signatureZipEntry: String? = null,
+    val studentPhotoZipEntries: Map<String, String> = emptyMap(),
+    val teacherPhotoZipEntries: Map<String, String> = emptyMap()
 )
 
 /**
- * Sérialisation JSON structurée pour le fichier principal `scolarid_donnees.json`
- * dans le dossier `Cartes scolaires`, les fichiers par classe dans `Élèves`
- * et `enseignants.json` dans `Enseignants`.
+ * Sérialisation et désérialisation JSON structurée pour les archives de sauvegarde locale ZIP
+ * (`scolarid_backup.json`), avec rétrocompatibilité pour d'anciens exports `scolarid_donnees.json`.
  */
 object SchoolJsonSerializer {
 
-    const val MASTER_JSON_FILE_NAME = "scolarid_donnees.json"
-    const val TEACHERS_SNAPSHOT_FILE_NAME = "enseignants.json"
+    const val BACKUP_JSON_FILE_NAME = "scolarid_backup.json"
+    const val LEGACY_JSON_FILE_NAME = "scolarid_donnees.json"
 
-    fun serializeSchoolBackup(
+    fun serializeLocalBackup(
         profile: SchoolProfileEntity,
         classrooms: List<ClassroomEntity>,
         students: List<StudentEntity>,
-        teachers: List<TeacherEntity> = emptyList(),
-        updatedAt: Long
+        teachers: List<TeacherEntity>,
+        exportedAt: Long,
+        logoZipEntry: String?,
+        signatureZipEntry: String?,
+        studentPhotoZipEntries: Map<String, String>,
+        teacherPhotoZipEntries: Map<String, String>
     ): String {
         val root = JSONObject()
-        root.put("schemaVersion", 2)
-        root.put("updatedAt", updatedAt)
+        root.put("schemaVersion", 3)
+        root.put("app", "ScolarID")
+        root.put("exportedAt", exportedAt)
+        root.put("updatedAt", exportedAt)
 
         root.put("school", JSONObject().apply {
             put("schoolId", profile.schoolId)
-            put("googleEmail", profile.googleEmail)
             put("name", profile.name)
             put("motto", profile.motto)
             put("countryCode", profile.countryCode)
@@ -59,8 +67,8 @@ object SchoolJsonSerializer {
             put("accentColorHex", profile.accentColorHex)
             put("teacherAccentColorHex", profile.teacherAccentColorHex)
             put("isSetupComplete", profile.isSetupComplete)
-            put("driveLogoFileId", profile.driveLogoFileId ?: JSONObject.NULL)
-            put("driveSignatureFileId", profile.driveSignatureFileId ?: JSONObject.NULL)
+            put("logoEntry", logoZipEntry ?: JSONObject.NULL)
+            put("signatureEntry", signatureZipEntry ?: JSONObject.NULL)
             put("updatedAt", profile.updatedAt)
         })
 
@@ -70,7 +78,6 @@ object SchoolJsonSerializer {
                 put("id", classroom.id)
                 put("level", classroom.level)
                 put("name", classroom.name)
-                put("driveSnapshotFileId", classroom.driveSnapshotFileId ?: JSONObject.NULL)
                 put("createdAt", classroom.createdAt)
                 put("updatedAt", classroom.updatedAt)
             })
@@ -88,7 +95,7 @@ object SchoolJsonSerializer {
                 put("matricule", student.matricule)
                 put("parentContact", student.parentContact)
                 put("sex", student.sex)
-                put("drivePhotoFileId", student.drivePhotoFileId ?: JSONObject.NULL)
+                put("photoEntry", studentPhotoZipEntries[student.id] ?: JSONObject.NULL)
                 put("createdAt", student.createdAt)
                 put("updatedAt", student.updatedAt)
             })
@@ -108,7 +115,7 @@ object SchoolJsonSerializer {
                 put("phone", teacher.phone)
                 put("sex", teacher.sex)
                 put("startDate", teacher.startDate)
-                put("drivePhotoFileId", teacher.drivePhotoFileId ?: JSONObject.NULL)
+                put("photoEntry", teacherPhotoZipEntries[teacher.id] ?: JSONObject.NULL)
                 put("createdAt", teacher.createdAt)
                 put("updatedAt", teacher.updatedAt)
             })
@@ -118,21 +125,17 @@ object SchoolJsonSerializer {
         return root.toString(2)
     }
 
-    fun deserializeSchoolBackup(
+    fun deserializeLocalBackup(
         rawJson: String,
-        targetSchoolId: String,
-        googleEmail: String,
-        driveRootFolderId: String,
-        driveJsonFileId: String
-    ): CloudSchoolBackup? {
+        targetSchoolId: String
+    ): LocalSchoolBackupData? {
         return runCatching {
             val root = JSONObject(rawJson)
-            val backupUpdatedAt = root.optLong("updatedAt", 0L)
+            val exportedAt = root.optLong("exportedAt", root.optLong("updatedAt", 0L))
             val schoolObj = root.optJSONObject("school") ?: return@runCatching null
 
             val profile = SchoolProfileEntity(
                 schoolId = targetSchoolId,
-                googleEmail = schoolObj.optString("googleEmail").ifBlank { googleEmail },
                 name = schoolObj.optString("name"),
                 logoPath = null,
                 motto = schoolObj.optString("motto"),
@@ -153,14 +156,7 @@ object SchoolJsonSerializer {
                 accentColorHex = schoolObj.optString("accentColorHex").ifBlank { "#D4AF37" },
                 teacherAccentColorHex = schoolObj.optString("teacherAccentColorHex").ifBlank { "#14532D" },
                 isSetupComplete = schoolObj.optBoolean("isSetupComplete", false),
-                driveRootFolderId = driveRootFolderId,
-                driveJsonFileId = driveJsonFileId,
-                driveLogoFileId = schoolObj.optNullableString("driveLogoFileId"),
-                driveSignatureFileId = schoolObj.optNullableString("driveSignatureFileId"),
-                pendingSync = false,
-                lastSyncedAt = System.currentTimeMillis(),
-                lastRemoteUpdatedAt = backupUpdatedAt.coerceAtLeast(schoolObj.optLong("updatedAt", 0L)),
-                updatedAt = schoolObj.optLong("updatedAt", backupUpdatedAt)
+                updatedAt = schoolObj.optLong("updatedAt", exportedAt)
             )
 
             val classrooms = mutableListOf<ClassroomEntity>()
@@ -176,7 +172,6 @@ object SchoolJsonSerializer {
                             schoolId = targetSchoolId,
                             level = obj.optString("level"),
                             name = name,
-                            driveSnapshotFileId = obj.optNullableString("driveSnapshotFileId"),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
@@ -184,6 +179,7 @@ object SchoolJsonSerializer {
                 }
             }
 
+            val studentPhotoEntries = mutableMapOf<String, String>()
             val students = mutableListOf<StudentEntity>()
             val studentsArray = root.optJSONArray("students") ?: JSONArray()
             for (i in 0 until studentsArray.length()) {
@@ -191,6 +187,10 @@ object SchoolJsonSerializer {
                 val id = obj.optString("id")
                 val classroomId = obj.optString("classroomId")
                 if (id.isNotBlank() && classroomId.isNotBlank()) {
+                    val photoEntry = obj.optNullableString("photoEntry")
+                    if (!photoEntry.isNullOrBlank()) {
+                        studentPhotoEntries[id] = photoEntry
+                    }
                     students.add(
                         StudentEntity(
                             id = id,
@@ -203,7 +203,6 @@ object SchoolJsonSerializer {
                             parentContact = obj.optString("parentContact"),
                             sex = SexUtils.normalizeSex(obj.optString("sex")),
                             photoPath = null,
-                            drivePhotoFileId = obj.optNullableString("drivePhotoFileId"),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
@@ -211,6 +210,7 @@ object SchoolJsonSerializer {
                 }
             }
 
+            val teacherPhotoEntries = mutableMapOf<String, String>()
             val teachers = mutableListOf<TeacherEntity>()
             val teachersArray = root.optJSONArray("teachers") ?: JSONArray()
             for (i in 0 until teachersArray.length()) {
@@ -218,6 +218,10 @@ object SchoolJsonSerializer {
                 val id = obj.optString("id")
                 val matricule = obj.optString("matricule")
                 if (id.isNotBlank() && matricule.isNotBlank()) {
+                    val photoEntry = obj.optNullableString("photoEntry")
+                    if (!photoEntry.isNullOrBlank()) {
+                        teacherPhotoEntries[id] = photoEntry
+                    }
                     teachers.add(
                         TeacherEntity(
                             id = id,
@@ -232,7 +236,6 @@ object SchoolJsonSerializer {
                             sex = SexUtils.normalizeSex(obj.optString("sex")),
                             startDate = obj.optString("startDate"),
                             photoPath = null,
-                            drivePhotoFileId = obj.optNullableString("drivePhotoFileId"),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
@@ -240,79 +243,18 @@ object SchoolJsonSerializer {
                 }
             }
 
-            CloudSchoolBackup(
-                updatedAt = backupUpdatedAt.coerceAtLeast(profile.updatedAt),
+            LocalSchoolBackupData(
+                exportedAt = exportedAt.coerceAtLeast(profile.updatedAt),
                 profile = profile,
                 classrooms = classrooms,
                 students = students,
-                teachers = teachers
+                teachers = teachers,
+                logoZipEntry = schoolObj.optNullableString("logoEntry"),
+                signatureZipEntry = schoolObj.optNullableString("signatureEntry"),
+                studentPhotoZipEntries = studentPhotoEntries,
+                teacherPhotoZipEntries = teacherPhotoEntries
             )
         }.getOrNull()
-    }
-
-    fun serializeClassroomStudentsSnapshot(
-        schoolName: String,
-        academicYear: String,
-        classroom: ClassroomEntity,
-        students: List<StudentEntity>
-    ): String {
-        val root = JSONObject().apply {
-            put("schoolName", schoolName)
-            put("academicYear", academicYear)
-            put("classroomId", classroom.id)
-            put("classroomName", classroom.name)
-            put("level", classroom.level)
-            put("updatedAt", System.currentTimeMillis())
-            put("studentsCount", students.size)
-            val arr = JSONArray()
-            students.forEach { st ->
-                arr.put(JSONObject().apply {
-                    put("id", st.id)
-                    put("matricule", st.matricule)
-                    put("lastName", st.lastName)
-                    put("firstName", st.firstName)
-                    put("birthDateAndPlace", st.birthDateAndPlace)
-                    put("parentContact", st.parentContact)
-                    put("sex", st.sex)
-                    put("hasPhoto", !st.photoPath.isNullOrBlank() || !st.drivePhotoFileId.isNullOrBlank())
-                    put("drivePhotoFileId", st.drivePhotoFileId ?: JSONObject.NULL)
-                })
-            }
-            put("students", arr)
-        }
-        return root.toString(2)
-    }
-
-    fun serializeTeachersSnapshot(
-        schoolName: String,
-        academicYear: String,
-        teachers: List<TeacherEntity>
-    ): String {
-        val root = JSONObject().apply {
-            put("schoolName", schoolName)
-            put("academicYear", academicYear)
-            put("updatedAt", System.currentTimeMillis())
-            put("teachersCount", teachers.size)
-            val arr = JSONArray()
-            teachers.forEach { t ->
-                arr.put(JSONObject().apply {
-                    put("id", t.id)
-                    put("matricule", t.matricule)
-                    put("lastName", t.lastName)
-                    put("firstName", t.firstName)
-                    put("birthDateAndPlace", t.birthDateAndPlace)
-                    put("role", t.role)
-                    put("subjects", t.subjects)
-                    put("phone", t.phone)
-                    put("sex", t.sex)
-                    put("startDate", t.startDate)
-                    put("hasPhoto", !t.photoPath.isNullOrBlank() || !t.drivePhotoFileId.isNullOrBlank())
-                    put("drivePhotoFileId", t.drivePhotoFileId ?: JSONObject.NULL)
-                })
-            }
-            put("teachers", arr)
-        }
-        return root.toString(2)
     }
 
     private fun JSONObject.optNullableString(key: String): String? {

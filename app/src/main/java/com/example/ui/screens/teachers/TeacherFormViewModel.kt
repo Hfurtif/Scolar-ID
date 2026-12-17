@@ -74,7 +74,6 @@ class TeacherFormViewModel(
 
     private var schoolProfile: SchoolProfileEntity? = null
     private var existingCreatedAt: Long = System.currentTimeMillis()
-    private var existingDrivePhotoFileId: String? = null
 
     init {
         viewModelScope.launch {
@@ -88,7 +87,6 @@ class TeacherFormViewModel(
                 val teacher = repository.getTeacherById(schoolId, editingTeacherId)
                 if (teacher != null) {
                     existingCreatedAt = teacher.createdAt
-                    existingDrivePhotoFileId = teacher.drivePhotoFileId
                     val matchedPreset = TeacherRolePresets.roles.firstOrNull {
                         it.equals(teacher.role.trim(), ignoreCase = true)
                     }
@@ -178,7 +176,6 @@ class TeacherFormViewModel(
                 preserveTransparency = false,
                 previousPath = prev
             )
-            existingDrivePhotoFileId = null
             _uiState.update { it.copy(photoPath = savedPath, pendingCropBitmap = null, errorMessage = null) }
         }
     }
@@ -198,7 +195,6 @@ class TeacherFormViewModel(
             sex = state.sex,
             startDate = state.startDate,
             photoPath = state.photoPath,
-            drivePhotoFileId = existingDrivePhotoFileId,
             createdAt = existingCreatedAt
         )
 
@@ -247,7 +243,6 @@ class TeacherFormViewModel(
         viewModelScope.launch {
             val profile = repository.getSchoolProfile(schoolId) ?: return@launch
             val pdfFile = cardExportManager.generateSingleTeacherPdf(profile, preview.teacher)
-            repository.enqueueGeneratedTeacherPdfUpload(schoolId, pdfFile, pdfFile.name)
             cardExportManager.shareFile(pdfFile, "application/pdf", "Partager la carte professionnelle PDF")
         }
     }
@@ -257,7 +252,6 @@ class TeacherFormViewModel(
         viewModelScope.launch {
             val profile = repository.getSchoolProfile(schoolId) ?: return@launch
             val pdfFile = cardExportManager.generateSingleTeacherPdf(profile, preview.teacher)
-            repository.enqueueGeneratedTeacherPdfUpload(schoolId, pdfFile, pdfFile.name)
             onReady(pdfFile, pdfFile.name)
         }
     }
@@ -269,7 +263,6 @@ class TeacherFormViewModel(
     }
 
     fun resetForAnotherTeacher() {
-        existingDrivePhotoFileId = null
         _uiState.update { state ->
             state.copy(
                 isEditMode = false,

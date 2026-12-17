@@ -87,12 +87,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.model.DriveSyncUiState
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.TeacherAccentColorPresets
 import com.example.data.model.TeacherEntity
 import com.example.ui.components.Cr80FlipCard
-import com.example.ui.components.DriveSyncStatusBanner
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.StatusWarning
 import com.example.ui.theme.StatusWarningContainer
@@ -104,8 +102,6 @@ import java.io.File
 @Composable
 fun TeachersScreen(
     viewModel: TeachersViewModel,
-    syncState: DriveSyncUiState,
-    onSyncClick: () -> Unit,
     onAddTeacherClick: () -> Unit,
     onEditTeacherClick: (String) -> Unit,
     onImportListClick: () -> Unit
@@ -491,11 +487,6 @@ fun TeachersScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                DriveSyncStatusBanner(
-                    syncState = syncState,
-                    onSyncClick = onSyncClick
-                )
-
                 OutlinedTextField(
                     value = state.searchQuery,
                     onValueChange = viewModel::onSearchQueryChanged,

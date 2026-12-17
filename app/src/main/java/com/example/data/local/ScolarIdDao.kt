@@ -8,8 +8,6 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.ClassroomEntity
-import com.example.data.model.PendingDriveDeletionEntity
-import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
@@ -25,17 +23,17 @@ interface ScolarIdDao {
     @Query("SELECT * FROM school_profiles WHERE schoolId = :schoolId LIMIT 1")
     suspend fun getSchoolProfile(schoolId: String): SchoolProfileEntity?
 
+    @Query("SELECT * FROM school_profiles ORDER BY isSetupComplete DESC, updatedAt DESC LIMIT 1")
+    suspend fun getAnySchoolProfile(): SchoolProfileEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSchoolProfile(profile: SchoolProfileEntity)
 
-    @Query("UPDATE school_profiles SET pendingSync = :pending, updatedAt = :updatedAt WHERE schoolId = :schoolId")
-    suspend fun markProfilePendingSync(schoolId: String, pending: Boolean, updatedAt: Long = System.currentTimeMillis())
-
-    @Query("UPDATE school_profiles SET pendingSync = 0, lastSyncedAt = :syncedAt, lastRemoteUpdatedAt = :remoteUpdatedAt WHERE schoolId = :schoolId")
-    suspend fun markProfileSynced(schoolId: String, syncedAt: Long, remoteUpdatedAt: Long = syncedAt)
-
     @Query("DELETE FROM school_profiles WHERE schoolId = :schoolId")
     suspend fun deleteSchoolProfile(schoolId: String)
+
+    @Query("DELETE FROM school_profiles")
+    suspend fun deleteAllSchoolProfiles()
 
     // --- Classes ---
     @Query("SELECT * FROM classrooms WHERE schoolId = :schoolId ORDER BY level ASC, name ASC")
@@ -64,6 +62,9 @@ interface ScolarIdDao {
 
     @Query("DELETE FROM classrooms WHERE schoolId = :schoolId")
     suspend fun deleteAllClassrooms(schoolId: String)
+
+    @Query("DELETE FROM classrooms")
+    suspend fun deleteAllClassroomsTable()
 
     // --- Élèves ---
     @Query("SELECT * FROM students WHERE schoolId = :schoolId ORDER BY lastName ASC, firstName ASC")
@@ -105,6 +106,9 @@ interface ScolarIdDao {
     @Query("DELETE FROM students WHERE schoolId = :schoolId")
     suspend fun deleteAllStudents(schoolId: String)
 
+    @Query("DELETE FROM students")
+    suspend fun deleteAllStudentsTable()
+
     // --- Enseignants ---
     @Query("SELECT * FROM teachers WHERE schoolId = :schoolId ORDER BY lastName ASC, firstName ASC")
     fun observeTeachersBySchool(schoolId: String): Flow<List<TeacherEntity>>
@@ -136,51 +140,20 @@ interface ScolarIdDao {
     @Query("DELETE FROM teachers WHERE schoolId = :schoolId")
     suspend fun deleteAllTeachers(schoolId: String)
 
-    // --- File d'attente Google Drive ---
-    @Query("SELECT * FROM pending_drive_uploads WHERE schoolId = :schoolId ORDER BY createdAt ASC")
-    fun observePendingUploads(schoolId: String): Flow<List<PendingDriveUploadEntity>>
-
-    @Query("SELECT * FROM pending_drive_uploads WHERE schoolId = :schoolId ORDER BY createdAt ASC")
-    suspend fun getPendingUploads(schoolId: String): List<PendingDriveUploadEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertPendingUpload(upload: PendingDriveUploadEntity)
-
-    @Query("DELETE FROM pending_drive_uploads WHERE id = :id")
-    suspend fun deletePendingUpload(id: String)
-
-    @Query("DELETE FROM pending_drive_uploads WHERE schoolId = :schoolId AND entityType = :entityType AND entityId = :entityId")
-    suspend fun deletePendingUploadsForEntity(schoolId: String, entityType: String, entityId: String)
-
-    @Query("DELETE FROM pending_drive_uploads WHERE schoolId = :schoolId")
-    suspend fun deleteAllPendingUploads(schoolId: String)
-
-    // --- File d'attente suppressions Google Drive ---
-    @Query("SELECT * FROM pending_drive_deletions WHERE schoolId = :schoolId ORDER BY createdAt ASC")
-    fun observePendingDeletions(schoolId: String): Flow<List<PendingDriveDeletionEntity>>
-
-    @Query("SELECT * FROM pending_drive_deletions WHERE schoolId = :schoolId ORDER BY createdAt ASC")
-    suspend fun getPendingDeletions(schoolId: String): List<PendingDriveDeletionEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertPendingDeletion(deletion: PendingDriveDeletionEntity)
-
-    @Query("DELETE FROM pending_drive_deletions WHERE id = :id")
-    suspend fun deletePendingDeletion(id: String)
-
-    @Query("DELETE FROM pending_drive_deletions WHERE schoolId = :schoolId")
-    suspend fun deleteAllPendingDeletions(schoolId: String)
+    @Query("DELETE FROM teachers")
+    suspend fun deleteAllTeachersTable()
 
     @Transaction
-    suspend fun replaceSchoolDataFromCloud(
+    suspend fun replaceAllLocalSchoolData(
         profile: SchoolProfileEntity,
         classrooms: List<ClassroomEntity>,
         students: List<StudentEntity>,
-        teachers: List<TeacherEntity> = emptyList()
+        teachers: List<TeacherEntity>
     ) {
-        deleteAllStudents(profile.schoolId)
-        deleteAllTeachers(profile.schoolId)
-        deleteAllClassrooms(profile.schoolId)
+        deleteAllStudentsTable()
+        deleteAllTeachersTable()
+        deleteAllClassroomsTable()
+        deleteAllSchoolProfiles()
         upsertSchoolProfile(profile)
         if (classrooms.isNotEmpty()) insertClassrooms(classrooms)
         if (students.isNotEmpty()) insertStudents(students)
@@ -188,12 +161,15 @@ interface ScolarIdDao {
     }
 
     @Transaction
-    suspend fun wipeLocalSchoolData(schoolId: String) {
-        deleteAllStudents(schoolId)
-        deleteAllTeachers(schoolId)
-        deleteAllClassrooms(schoolId)
-        deleteAllPendingUploads(schoolId)
-        deleteAllPendingDeletions(schoolId)
-        deleteSchoolProfile(schoolId)
+    suspend fun mergeLocalSchoolData(
+        profile: SchoolProfileEntity?,
+        newClassrooms: List<ClassroomEntity>,
+        newStudents: List<StudentEntity>,
+        newTeachers: List<TeacherEntity>
+    ) {
+        if (profile != null) upsertSchoolProfile(profile)
+        if (newClassrooms.isNotEmpty()) insertClassrooms(newClassrooms)
+        if (newStudents.isNotEmpty()) insertStudents(newStudents)
+        if (newTeachers.isNotEmpty()) insertTeachers(newTeachers)
     }
 }

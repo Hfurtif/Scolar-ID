@@ -54,8 +54,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.CardTemplateType
 import com.example.data.model.CountryCatalog
-import com.example.data.model.DriveSyncUiState
-import com.example.ui.components.DriveSyncStatusBanner
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KpiStatCard
 import com.example.ui.theme.StatusSuccess
@@ -68,8 +66,6 @@ import java.io.File
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
-    syncState: DriveSyncUiState,
-    onSyncClick: () -> Unit,
     onAddStudentClick: (String?) -> Unit,
     onOpenClassesTab: () -> Unit,
     onOpenTeachersTab: () -> Unit,
@@ -97,14 +93,7 @@ fun DashboardScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
-                DriveSyncStatusBanner(
-                    syncState = syncState,
-                    onSyncClick = onSyncClick
-                )
-            }
-
-            // En-tête de l'établissement connecté
+            // En-tête de l'établissement
             if (profile != null) {
                 item {
                     val country = CountryCatalog.findByCode(profile.countryCode)

@@ -44,7 +44,6 @@ class TeacherBatchImportViewModel(
 
     private var existingTeacherMatricules: Set<String> = emptySet()
     private var existingTeachers: List<TeacherEntity> = emptyList()
-    private var selectedFileUri: Uri? = null
 
     init {
         viewModelScope.launch {
@@ -54,7 +53,6 @@ class TeacherBatchImportViewModel(
     }
 
     fun onFileSelected(uri: Uri) {
-        selectedFileUri = uri
         viewModelScope.launch {
             val fileName = parser.queryDisplayName(uri)
             _uiState.update {
@@ -216,15 +214,6 @@ class TeacherBatchImportViewModel(
             _uiState.update { it.copy(isImporting = true, errorMessage = null) }
             repository.importValidatedTeachers(schoolId, list)
                 .onSuccess { count ->
-                    val fileUri = selectedFileUri
-                    val fileName = _uiState.value.selectedFileName
-                    if (fileUri != null && !fileName.isNullOrBlank()) {
-                        repository.enqueueImportedTeachersListUpload(
-                            schoolId = schoolId,
-                            sourceUri = fileUri,
-                            displayName = fileName
-                        )
-                    }
                     _uiState.update { it.copy(isImporting = false, importedCount = count) }
                     onSuccess()
                 }

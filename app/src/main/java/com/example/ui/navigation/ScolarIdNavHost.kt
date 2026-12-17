@@ -1,9 +1,6 @@
 package com.example.ui.navigation
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -34,12 +31,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,13 +48,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.data.model.DriveSyncUiState
-import com.example.data.model.SyncConflictResolution
-import com.example.data.remote.DriveAuthorizationOutcome
 import com.example.di.AppContainer
-import com.example.ui.components.DriveSyncConflictDialog
-import com.example.ui.screens.auth.AuthScreen
-import com.example.ui.screens.auth.AuthViewModel
 import com.example.ui.screens.cards.ClassCardsScreen
 import com.example.ui.screens.cards.ClassCardsViewModel
 import com.example.ui.screens.classes.ClassesScreen
@@ -78,7 +67,6 @@ import com.example.ui.screens.teachers.TeacherFormScreen
 import com.example.ui.screens.teachers.TeacherFormViewModel
 import com.example.ui.screens.teachers.TeachersScreen
 import com.example.ui.screens.teachers.TeachersViewModel
-import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val DASHBOARD = "dashboard"
@@ -116,118 +104,33 @@ private val topLevelDestinations = listOf(
     TopLevelDestination(AppRoutes.SETTINGS, "Paramètres", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
-private const val LOADING_SENTINEL = "__SCOLARID_LOADING__"
-
 @Composable
 fun ScolarIdRoot(container: AppContainer) {
-    val activeSchoolId by container.repository.activeSchoolId
-        .collectAsStateWithLifecycle(initialValue = LOADING_SENTINEL)
+    var resolvedSchoolId by remember { mutableStateOf<String?>(null) }
 
-    when (val schoolId = activeSchoolId) {
-        LOADING_SENTINEL -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+    LaunchedEffect(Unit) {
+        resolvedSchoolId = container.repository.ensureActiveLocalSchool()
+    }
+
+    val schoolId = resolvedSchoolId
+    if (schoolId == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
-        null -> {
-            val authVm: AuthViewModel = viewModel(
-                key = "auth_vm",
-                factory = viewModelFactory {
-                    initializer { AuthViewModel(container.repository, container.googleAuthHelper) }
-                }
-            )
-            AuthScreen(viewModel = authVm)
-        }
-        else -> {
-            key(schoolId) {
-                SchoolSessionHost(container = container, schoolId = schoolId)
-            }
+    } else {
+        key(schoolId) {
+            LocalSchoolSessionHost(container = container, schoolId = schoolId)
         }
     }
 }
 
 @Composable
-private fun SchoolSessionHost(
+private fun LocalSchoolSessionHost(
     container: AppContainer,
     schoolId: String
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val syncState by container.repository.syncState.collectAsStateWithLifecycle()
     val profile by container.repository.observeSchoolProfile(schoolId)
         .collectAsStateWithLifecycle(initialValue = null)
-
-    val driveConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        container.googleAuthHelper.parseAuthorizationResultFromIntent(result.data)
-            .onSuccess { token ->
-                scope.launch {
-                    container.repository.syncWithDriveNow(schoolId, explicitAccessToken = token)
-                }
-            }
-    }
-
-    var showConflictDialog by remember(syncState.conflict) {
-        mutableStateOf(syncState.conflict != null)
-    }
-
-    val onSyncClick: () -> Unit = remember(schoolId, context, syncState.conflict) {
-        {
-            if (syncState.conflict != null) {
-                showConflictDialog = true
-            } else {
-                scope.launch {
-                    when (val outcome = container.googleAuthHelper.requestDriveAccess(context)) {
-                        is DriveAuthorizationOutcome.Authorized -> {
-                            container.repository.syncWithDriveNow(
-                                schoolId = schoolId,
-                                explicitAccessToken = outcome.accessToken
-                            )
-                        }
-                        is DriveAuthorizationOutcome.NeedsResolution -> {
-                            driveConsentLauncher.launch(
-                                IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build()
-                            )
-                        }
-                        is DriveAuthorizationOutcome.Error -> {
-                            container.repository.syncWithDriveNow(schoolId)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showConflictDialog && syncState.conflict != null) {
-        DriveSyncConflictDialog(
-            conflict = syncState.conflict!!,
-            onKeepLocalOverwriteDrive = {
-                showConflictDialog = false
-                scope.launch {
-                    container.repository.resolveDriveConflict(
-                        schoolId = schoolId,
-                        resolution = SyncConflictResolution.KEEP_LOCAL_OVERWRITE_DRIVE
-                    )
-                }
-            },
-            onLoadDriveOverwriteLocal = {
-                showConflictDialog = false
-                scope.launch {
-                    container.repository.resolveDriveConflict(
-                        schoolId = schoolId,
-                        resolution = SyncConflictResolution.LOAD_DRIVE_OVERWRITE_LOCAL
-                    )
-                }
-            },
-            onDismiss = { showConflictDialog = false }
-        )
-    }
-
-    // Lancer une synchronisation au démarrage de session (silencieuse si hors ligne)
-    LaunchedEffect(schoolId) {
-        container.driveSyncManager.triggerBackgroundSync(schoolId)
-    }
 
     if (profile == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -247,27 +150,21 @@ private fun SchoolSessionHost(
         )
         SchoolSetupScreen(
             viewModel = setupVm,
-            syncState = syncState,
-            onSyncClick = onSyncClick,
             isSettingsMode = false
         )
         return
     }
 
-    AuthenticatedMainShell(
+    MainAppShell(
         container = container,
-        schoolId = schoolId,
-        syncState = syncState,
-        onSyncClick = onSyncClick
+        schoolId = schoolId
     )
 }
 
 @Composable
-private fun AuthenticatedMainShell(
+private fun MainAppShell(
     container: AppContainer,
-    schoolId: String,
-    syncState: DriveSyncUiState,
-    onSyncClick: () -> Unit
+    schoolId: String
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -356,8 +253,6 @@ private fun AuthenticatedMainShell(
                         )
                         DashboardScreen(
                             viewModel = vm,
-                            syncState = syncState,
-                            onSyncClick = onSyncClick,
                             onAddStudentClick = { classId ->
                                 navController.navigate(AppRoutes.studentForm(classroomId = classId))
                             },
@@ -390,8 +285,6 @@ private fun AuthenticatedMainShell(
                         )
                         ClassesScreen(
                             viewModel = vm,
-                            syncState = syncState,
-                            onSyncClick = onSyncClick,
                             onOpenClassCards = { classId ->
                                 navController.navigate(AppRoutes.classCards(classId))
                             },
@@ -415,8 +308,6 @@ private fun AuthenticatedMainShell(
                         )
                         SchoolSetupScreen(
                             viewModel = vm,
-                            syncState = syncState,
-                            onSyncClick = onSyncClick,
                             isSettingsMode = true
                         )
                     }
@@ -535,8 +426,6 @@ private fun AuthenticatedMainShell(
                         )
                         TeachersScreen(
                             viewModel = vm,
-                            syncState = syncState,
-                            onSyncClick = onSyncClick,
                             onAddTeacherClick = {
                                 navController.navigate(AppRoutes.teacherForm())
                             },
