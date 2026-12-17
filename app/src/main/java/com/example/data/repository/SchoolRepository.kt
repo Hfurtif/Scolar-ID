@@ -17,6 +17,7 @@ import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.SyncConflictResolution
+import com.example.data.model.TeacherEntity
 import com.example.data.remote.DriveFolderHierarchy
 import com.example.data.remote.DriveSyncManager
 import com.example.data.remote.GoogleSignInAccountInfo
@@ -206,14 +207,19 @@ class SchoolRepository(
     fun observeDashboardStats(schoolId: String): Flow<DashboardStats> {
         return combine(
             dao.observeClassrooms(schoolId),
-            dao.observeStudentsBySchool(schoolId)
-        ) { classrooms, students ->
+            dao.observeStudentsBySchool(schoolId),
+            dao.observeTeachersBySchool(schoolId)
+        ) { classrooms, students, teachers ->
             val generated = students.count { it.isCardComplete }
+            val completeTeachers = teachers.count { it.isCardComplete }
             DashboardStats(
                 totalStudents = students.size,
                 totalClasses = classrooms.size,
                 generatedCardsCount = generated,
-                incompleteCardsCount = students.size - generated
+                incompleteCardsCount = students.size - generated,
+                totalTeachers = teachers.size,
+                completeTeacherCardsCount = completeTeachers,
+                incompleteTeacherCardsCount = teachers.size - completeTeachers
             )
         }
     }
@@ -653,6 +659,346 @@ class SchoolRepository(
         return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
     }
 
+    // --- Enseignants (Cartes professionnelles) ---
+
+    fun observeTeachers(schoolId: String): Flow<List<TeacherEntity>> =
+        dao.observeTeachersBySchool(schoolId)
+
+    suspend fun getAllTeachersList(schoolId: String): List<TeacherEntity> =
+        dao.getTeachersBySchool(schoolId)
+
+    suspend fun getTeacherById(schoolId: String, teacherId: String): TeacherEntity? =
+        dao.getTeacherById(schoolId, teacherId)
+
+    suspend fun getAllExistingTeacherMatricules(schoolId: String): Set<String> =
+        dao.getAllTeacherMatricules(schoolId).map { it.trim().uppercase(Locale.ROOT) }.toSet()
+
+    suspend fun generateNextTeacherMatricule(schoolId: String, customPrefix: String? = null): String {
+        val profile = dao.getSchoolProfile(schoolId)
+        val prefix = (customPrefix ?: profile?.teacherMatriculePrefix ?: AcademicYearDefaults.defaultTeacherMatriculePrefix()).trim()
+        val existing = getAllExistingTeacherMatricules(schoolId)
+        var counter = existing.size + 1
+        while (true) {
+            val candidate = "$prefix${String.format(Locale.ROOT, "%04d", counter)}"
+            if (!existing.contains(candidate.uppercase(Locale.ROOT))) {
+                return candidate
+            }
+            counter++
+        }
+    }
+
+    suspend fun updateTeacherAccentColor(schoolId: String, hexColor: String) {
+        val current = dao.getSchoolProfile(schoolId) ?: return
+        val now = System.currentTimeMillis()
+        dao.upsertSchoolProfile(
+            current.copy(
+                teacherAccentColorHex = hexColor,
+                pendingSync = true,
+                updatedAt = now
+            )
+        )
+        driveSyncManager.triggerBackgroundSync(schoolId)
+    }
+
+    suspend fun saveTeacher(teacher: TeacherEntity): Result<String> {
+        val cleanLast = teacher.lastName.trim().uppercase(Locale.FRENCH)
+        val cleanFirst = teacher.firstName.trim()
+        val cleanMatricule = teacher.matricule.trim().uppercase(Locale.ROOT)
+
+        if ((cleanLast.isBlank() && cleanFirst.isBlank()) || cleanMatricule.isBlank()) {
+            return Result.failure(IllegalArgumentException("Veuillez renseigner au minimum le nom (ou prénom) et le matricule professionnel."))
+        }
+
+        val existing = if (teacher.id.isNotBlank()) {
+            dao.getTeacherById(teacher.schoolId, teacher.id)
+        } else null
+
+        val duplicate = dao.getTeacherByMatricule(teacher.schoolId, cleanMatricule)
+        if (duplicate != null && duplicate.id != existing?.id) {
+            return Result.failure(IllegalStateException("Le matricule « $cleanMatricule » est déjà attribué à un autre enseignant."))
+        }
+
+        val now = System.currentTimeMillis()
+        val teacherId = existing?.id ?: teacher.id.ifBlank { UUID.randomUUID().toString() }
+        val normalized = teacher.copy(
+            id = teacherId,
+            lastName = cleanLast,
+            firstName = cleanFirst,
+            birthDateAndPlace = teacher.birthDateAndPlace.trim(),
+            role = teacher.role.trim().ifBlank { "Enseignant" },
+            subjects = teacher.subjects.trim(),
+            matricule = cleanMatricule,
+            phone = teacher.phone.trim(),
+            startDate = teacher.startDate.trim(),
+            drivePhotoFileId = existing?.drivePhotoFileId ?: teacher.drivePhotoFileId,
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now
+        )
+
+        if (existing == null) {
+            dao.insertTeacher(normalized)
+        } else {
+            dao.updateTeacher(normalized)
+        }
+
+        val photoChanged = (existing?.photoPath != normalized.photoPath || normalized.drivePhotoFileId.isNullOrBlank()) &&
+            !normalized.photoPath.isNullOrBlank()
+        if (photoChanged && !normalized.photoPath.isNullOrBlank()) {
+            val safeMat = sanitizeFilename(cleanMatricule)
+            val ext = normalized.photoPath.substringAfterLast('.', "jpg")
+            enqueueFileUpload(
+                schoolId = normalized.schoolId,
+                localFilePath = normalized.photoPath,
+                driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
+                remoteFileName = "ens_$safeMat.$ext",
+                mimeType = if (ext.equals("png", true)) "image/png" else "image/jpeg",
+                entityType = PendingUploadTypes.TEACHER_PHOTO,
+                entityId = normalized.id,
+                existingDriveFileId = normalized.drivePhotoFileId
+            )
+        }
+
+        dao.markProfilePendingSync(normalized.schoolId, true, now)
+        driveSyncManager.triggerBackgroundSync(normalized.schoolId)
+        return Result.success(normalized.id)
+    }
+
+    suspend fun deleteTeacher(schoolId: String, teacher: TeacherEntity) {
+        if (teacher.schoolId == schoolId) {
+            mediaStorage.deleteFileIfOwned(teacher.photoPath)
+            dao.deletePendingUploadsForEntity(schoolId, PendingUploadTypes.TEACHER_PHOTO, teacher.id)
+            if (!teacher.drivePhotoFileId.isNullOrBlank()) {
+                dao.upsertPendingDeletion(
+                    PendingDriveDeletionEntity(
+                        schoolId = schoolId,
+                        driveFileId = teacher.drivePhotoFileId
+                    )
+                )
+            }
+            dao.deleteTeacher(schoolId, teacher.id)
+            dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
+            driveSyncManager.triggerBackgroundSync(schoolId)
+        }
+    }
+
+    suspend fun importValidatedTeachers(
+        schoolId: String,
+        candidates: List<ImportCandidate>
+    ): Result<Int> {
+        if (candidates.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Aucun enseignant à importer."))
+        }
+
+        val profile = dao.getSchoolProfile(schoolId)
+        val prefix = (profile?.teacherMatriculePrefix ?: AcademicYearDefaults.defaultTeacherMatriculePrefix()).trim()
+        val existingMatricules = getAllExistingTeacherMatricules(schoolId).toMutableSet()
+        val batchSeen = mutableSetOf<String>()
+        val toInsert = mutableListOf<TeacherEntity>()
+        val toUpdate = mutableListOf<TeacherEntity>()
+        val now = System.currentTimeMillis()
+        var autoCounter = existingMatricules.size + 1
+
+        for (candidate in candidates) {
+            val cleanLast = candidate.lastName.trim().uppercase(Locale.FRENCH)
+            val cleanFirst = candidate.firstName.trim()
+            if (cleanLast.isBlank() && cleanFirst.isBlank()) {
+                return Result.failure(IllegalArgumentException("Certaines lignes n'ont ni nom ni prénom."))
+            }
+
+            val existingId = candidate.existingStudentId
+            if (!existingId.isNullOrBlank()) {
+                if (candidate.existingAction == ExistingStudentAction.IGNORE) {
+                    continue
+                }
+                val current = dao.getTeacherById(schoolId, existingId)
+                if (current != null) {
+                    val requestedMat = candidate.matricule.trim().uppercase(Locale.ROOT)
+                    val targetMat = if (requestedMat.isNotBlank()) requestedMat else current.matricule
+                    if (!targetMat.equals(current.matricule, ignoreCase = true) &&
+                        existingMatricules.contains(targetMat)
+                    ) {
+                        return Result.failure(IllegalStateException("Doublon sur le matricule « $targetMat »."))
+                    }
+                    if (!batchSeen.add(targetMat)) {
+                        return Result.failure(IllegalStateException("Doublon dans le fichier sur le matricule « $targetMat »."))
+                    }
+                    existingMatricules.add(targetMat)
+                    toUpdate.add(
+                        current.copy(
+                            lastName = cleanLast.ifBlank { current.lastName },
+                            firstName = cleanFirst.ifBlank { current.firstName },
+                            birthDateAndPlace = candidate.birthDateAndPlace.trim().ifBlank { current.birthDateAndPlace },
+                            role = candidate.role.trim().ifBlank { current.role },
+                            subjects = candidate.subjects.trim().ifBlank { current.subjects },
+                            matricule = targetMat,
+                            phone = candidate.parentContact.trim().ifBlank { current.phone },
+                            startDate = candidate.startDate.trim().ifBlank { current.startDate },
+                            updatedAt = now
+                        )
+                    )
+                    continue
+                }
+            }
+
+            var mat = candidate.matricule.trim().uppercase(Locale.ROOT)
+            if (mat.isBlank()) {
+                do {
+                    mat = "$prefix${String.format(Locale.ROOT, "%04d", autoCounter)}"
+                    autoCounter++
+                } while (existingMatricules.contains(mat) || batchSeen.contains(mat))
+            } else {
+                if (!batchSeen.add(mat) || existingMatricules.contains(mat)) {
+                    return Result.failure(IllegalStateException("Doublon détecté sur le matricule « $mat »."))
+                }
+            }
+            batchSeen.add(mat)
+            existingMatricules.add(mat)
+
+            toInsert.add(
+                TeacherEntity(
+                    id = UUID.randomUUID().toString(),
+                    schoolId = schoolId,
+                    lastName = cleanLast,
+                    firstName = cleanFirst,
+                    birthDateAndPlace = candidate.birthDateAndPlace.trim(),
+                    role = candidate.role.trim().ifBlank { "Enseignant" },
+                    subjects = candidate.subjects.trim(),
+                    matricule = mat,
+                    phone = candidate.parentContact.trim(),
+                    startDate = candidate.startDate.trim(),
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+
+        if (toInsert.isNotEmpty()) dao.insertTeachers(toInsert)
+        toUpdate.forEach { dao.updateTeacher(it) }
+
+        val processedCount = toInsert.size + toUpdate.size
+        if (processedCount > 0) {
+            dao.markProfilePendingSync(schoolId, true, now)
+            driveSyncManager.triggerBackgroundSync(schoolId)
+        }
+        return Result.success(processedCount)
+    }
+
+    suspend fun enqueueImportedTeachersListUpload(
+        schoolId: String,
+        sourceUri: Uri,
+        displayName: String
+    ) {
+        val copiedPath = mediaStorage.copyUriToPersistentQueueFile(
+            schoolId = schoolId,
+            uri = sourceUri,
+            subFolder = "drive_queue/teachers",
+            targetFileName = displayName
+        ) ?: return
+
+        val safeName = sanitizeFilename(displayName)
+        val mime = when {
+            displayName.endsWith(".pdf", true) -> "application/pdf"
+            displayName.endsWith(".xlsx", true) -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            displayName.endsWith(".csv", true) -> "text/csv"
+            else -> "application/octet-stream"
+        }
+
+        enqueueFileUpload(
+            schoolId = schoolId,
+            localFilePath = copiedPath,
+            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
+            remoteFileName = "liste_enseignants_$safeName",
+            mimeType = mime,
+            entityType = PendingUploadTypes.TEACHER_IMPORT_LIST,
+            entityId = "teachers_list_${System.currentTimeMillis()}",
+            existingDriveFileId = null
+        )
+        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
+        driveSyncManager.triggerBackgroundSync(schoolId)
+    }
+
+    suspend fun enqueueGeneratedTeacherPdfUpload(
+        schoolId: String,
+        pdfFile: File,
+        remoteFileName: String
+    ) {
+        val copiedPath = mediaStorage.copyFileToPersistentQueueFile(
+            schoolId = schoolId,
+            sourceFile = pdfFile,
+            subFolder = "drive_queue/teachers_pdf",
+            targetFileName = remoteFileName
+        ) ?: return
+
+        enqueueFileUpload(
+            schoolId = schoolId,
+            localFilePath = copiedPath,
+            driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
+            remoteFileName = remoteFileName,
+            mimeType = "application/pdf",
+            entityType = PendingUploadTypes.TEACHER_PDF,
+            entityId = remoteFileName,
+            existingDriveFileId = null
+        )
+        dao.markProfilePendingSync(schoolId, true, System.currentTimeMillis())
+        driveSyncManager.triggerBackgroundSync(schoolId)
+    }
+
+    suspend fun matchAndSaveBatchTeacherPhotos(
+        schoolId: String,
+        filesWithNames: List<Pair<String, Uri>>
+    ): BatchPhotoImportReport {
+        val teachers = dao.getTeachersBySchool(schoolId)
+        val byMatricule = teachers.associateBy {
+            it.matricule.trim().uppercase(Locale.ROOT)
+        }
+        var matched = 0
+        val unmatched = mutableListOf<String>()
+        val now = System.currentTimeMillis()
+
+        for ((displayName, uri) in filesWithNames) {
+            val baseName = displayName.substringBeforeLast('.').trim().uppercase(Locale.ROOT)
+            val teacher = byMatricule[baseName]
+            if (teacher == null) {
+                unmatched.add(displayName)
+                continue
+            }
+            val savedPath = mediaStorage.saveBatchStudentPhoto(
+                schoolId = schoolId,
+                matricule = teacher.matricule,
+                uri = uri,
+                previousPath = teacher.photoPath
+            )
+            if (savedPath != null) {
+                dao.updateTeacher(
+                    teacher.copy(
+                        photoPath = savedPath,
+                        updatedAt = now
+                    )
+                )
+                val safeMat = sanitizeFilename(teacher.matricule)
+                enqueueFileUpload(
+                    schoolId = schoolId,
+                    localFilePath = savedPath,
+                    driveSubfolder = DriveFolderHierarchy.SUBFOLDER_TEACHERS,
+                    remoteFileName = "ens_$safeMat.jpg",
+                    mimeType = "image/jpeg",
+                    entityType = PendingUploadTypes.TEACHER_PHOTO,
+                    entityId = teacher.id,
+                    existingDriveFileId = teacher.drivePhotoFileId
+                )
+                matched++
+            } else {
+                unmatched.add(displayName)
+            }
+        }
+
+        if (matched > 0) {
+            dao.markProfilePendingSync(schoolId, true, now)
+            driveSyncManager.triggerBackgroundSync(schoolId)
+        }
+        return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
+    }
+
     private suspend fun enqueueFileUpload(
         schoolId: String,
         localFilePath: String,
@@ -666,7 +1012,9 @@ class SchoolRepository(
         if (entityType == PendingUploadTypes.LOGO ||
             entityType == PendingUploadTypes.SIGNATURE ||
             entityType == PendingUploadTypes.STUDENT_PHOTO ||
-            entityType == PendingUploadTypes.CARD_PDF
+            entityType == PendingUploadTypes.CARD_PDF ||
+            entityType == PendingUploadTypes.TEACHER_PHOTO ||
+            entityType == PendingUploadTypes.TEACHER_PDF
         ) {
             dao.deletePendingUploadsForEntity(schoolId, entityType, entityId)
         }

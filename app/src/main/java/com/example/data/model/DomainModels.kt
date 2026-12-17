@@ -9,9 +9,36 @@ enum class ExistingStudentAction {
     UPDATE
 }
 
+enum class ImportTargetMode {
+    STUDENT,
+    TEACHER
+}
+
+object TeacherRolePresets {
+    val roles = listOf(
+        "Enseignant",
+        "Directeur",
+        "Surveillant",
+        "Censeur",
+        "Secrétaire",
+        "Comptable",
+        "Autre"
+    )
+}
+
+object TeacherAccentColorPresets {
+    val colors = listOf(
+        "#14532D" to "Vert foncé",
+        "#881337" to "Bordeaux",
+        "#0F766E" to "Sarcelle",
+        "#4338CA" to "Indigo",
+        "#7C2D12" to "Terre cuite"
+    )
+}
+
 /**
  * Ligne extraite lors de l'import collectif (PDF, Excel .xlsx ou CSV)
- * pour vérification et correction avant enregistrement définitif.
+ * pour vérification et correction avant enregistrement définitif (élève ou enseignant).
  */
 data class ImportCandidate(
     val tempId: String,
@@ -20,6 +47,10 @@ data class ImportCandidate(
     val birthDateAndPlace: String,
     val matricule: String,
     val parentContact: String,
+    val role: String = "",
+    val subjects: String = "",
+    val startDate: String = "",
+    val targetMode: ImportTargetMode = ImportTargetMode.STUDENT,
     val isDuplicateInBatch: Boolean = false,
     val isDuplicateInSchool: Boolean = false,
     val existingStudentId: String? = null,
@@ -31,8 +62,14 @@ data class ImportCandidate(
             if (lastName.isBlank()) add("Nom")
             if (firstName.isBlank()) add("Prénom")
             if (birthDateAndPlace.isBlank()) add("Naissance")
+            if (targetMode == ImportTargetMode.TEACHER) {
+                if (role.isBlank()) add("Fonction")
+                if (subjects.isBlank()) add("Matière(s)")
+            }
             if (matricule.isBlank()) add("Matricule")
-            if (parentContact.isBlank()) add("Contact parents")
+            if (parentContact.isBlank()) {
+                add(if (targetMode == ImportTargetMode.TEACHER) "Téléphone" else "Contact parents")
+            }
         }
 
     val isIncomplete: Boolean
@@ -59,7 +96,10 @@ data class DashboardStats(
     val totalStudents: Int = 0,
     val totalClasses: Int = 0,
     val generatedCardsCount: Int = 0,
-    val incompleteCardsCount: Int = 0
+    val incompleteCardsCount: Int = 0,
+    val totalTeachers: Int = 0,
+    val completeTeacherCardsCount: Int = 0,
+    val incompleteTeacherCardsCount: Int = 0
 )
 
 enum class DriveSyncStatus(val label: String) {

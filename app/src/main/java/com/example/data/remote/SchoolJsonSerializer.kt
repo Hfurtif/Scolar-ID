@@ -5,6 +5,7 @@ import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -12,25 +13,29 @@ data class CloudSchoolBackup(
     val updatedAt: Long,
     val profile: SchoolProfileEntity,
     val classrooms: List<ClassroomEntity>,
-    val students: List<StudentEntity>
+    val students: List<StudentEntity>,
+    val teachers: List<TeacherEntity> = emptyList()
 )
 
 /**
  * Sérialisation JSON structurée pour le fichier principal `scolarid_donnees.json`
- * dans le dossier `Cartes scolaires` ainsi que les fichiers par classe dans `Élèves`.
+ * dans le dossier `Cartes scolaires`, les fichiers par classe dans `Élèves`
+ * et `enseignants.json` dans `Enseignants`.
  */
 object SchoolJsonSerializer {
 
     const val MASTER_JSON_FILE_NAME = "scolarid_donnees.json"
+    const val TEACHERS_SNAPSHOT_FILE_NAME = "enseignants.json"
 
     fun serializeSchoolBackup(
         profile: SchoolProfileEntity,
         classrooms: List<ClassroomEntity>,
         students: List<StudentEntity>,
+        teachers: List<TeacherEntity> = emptyList(),
         updatedAt: Long
     ): String {
         val root = JSONObject()
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 2)
         root.put("updatedAt", updatedAt)
 
         root.put("school", JSONObject().apply {
@@ -47,9 +52,11 @@ object SchoolJsonSerializer {
             put("directorTitle", profile.directorTitle)
             put("academicYear", profile.academicYear)
             put("matriculePrefix", profile.matriculePrefix)
+            put("teacherMatriculePrefix", profile.teacherMatriculePrefix)
             put("cardTemplate", profile.cardTemplate)
             put("primaryColorHex", profile.primaryColorHex)
             put("accentColorHex", profile.accentColorHex)
+            put("teacherAccentColorHex", profile.teacherAccentColorHex)
             put("isSetupComplete", profile.isSetupComplete)
             put("driveLogoFileId", profile.driveLogoFileId ?: JSONObject.NULL)
             put("driveSignatureFileId", profile.driveSignatureFileId ?: JSONObject.NULL)
@@ -86,6 +93,25 @@ object SchoolJsonSerializer {
         }
         root.put("students", studentsArray)
 
+        val teachersArray = JSONArray()
+        teachers.forEach { teacher ->
+            teachersArray.put(JSONObject().apply {
+                put("id", teacher.id)
+                put("lastName", teacher.lastName)
+                put("firstName", teacher.firstName)
+                put("birthDateAndPlace", teacher.birthDateAndPlace)
+                put("role", teacher.role)
+                put("subjects", teacher.subjects)
+                put("matricule", teacher.matricule)
+                put("phone", teacher.phone)
+                put("startDate", teacher.startDate)
+                put("drivePhotoFileId", teacher.drivePhotoFileId ?: JSONObject.NULL)
+                put("createdAt", teacher.createdAt)
+                put("updatedAt", teacher.updatedAt)
+            })
+        }
+        root.put("teachers", teachersArray)
+
         return root.toString(2)
     }
 
@@ -117,9 +143,12 @@ object SchoolJsonSerializer {
                 signaturePath = null,
                 academicYear = schoolObj.optString("academicYear").ifBlank { AcademicYearDefaults.currentAcademicYear() },
                 matriculePrefix = schoolObj.optString("matriculePrefix").ifBlank { AcademicYearDefaults.defaultMatriculePrefix() },
+                teacherMatriculePrefix = schoolObj.optString("teacherMatriculePrefix")
+                    .ifBlank { AcademicYearDefaults.defaultTeacherMatriculePrefix() },
                 cardTemplate = schoolObj.optString("cardTemplate").ifBlank { CardTemplateType.CLASSIC.name },
                 primaryColorHex = schoolObj.optString("primaryColorHex").ifBlank { "#0F2744" },
                 accentColorHex = schoolObj.optString("accentColorHex").ifBlank { "#D4AF37" },
+                teacherAccentColorHex = schoolObj.optString("teacherAccentColorHex").ifBlank { "#14532D" },
                 isSetupComplete = schoolObj.optBoolean("isSetupComplete", false),
                 driveRootFolderId = driveRootFolderId,
                 driveJsonFileId = driveJsonFileId,
@@ -178,11 +207,40 @@ object SchoolJsonSerializer {
                 }
             }
 
+            val teachers = mutableListOf<TeacherEntity>()
+            val teachersArray = root.optJSONArray("teachers") ?: JSONArray()
+            for (i in 0 until teachersArray.length()) {
+                val obj = teachersArray.getJSONObject(i)
+                val id = obj.optString("id")
+                val matricule = obj.optString("matricule")
+                if (id.isNotBlank() && matricule.isNotBlank()) {
+                    teachers.add(
+                        TeacherEntity(
+                            id = id,
+                            schoolId = targetSchoolId,
+                            lastName = obj.optString("lastName"),
+                            firstName = obj.optString("firstName"),
+                            birthDateAndPlace = obj.optString("birthDateAndPlace"),
+                            role = obj.optString("role").ifBlank { "Enseignant" },
+                            subjects = obj.optString("subjects"),
+                            matricule = matricule,
+                            phone = obj.optString("phone"),
+                            startDate = obj.optString("startDate"),
+                            photoPath = null,
+                            drivePhotoFileId = obj.optNullableString("drivePhotoFileId"),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+
             CloudSchoolBackup(
                 updatedAt = backupUpdatedAt.coerceAtLeast(profile.updatedAt),
                 profile = profile,
                 classrooms = classrooms,
-                students = students
+                students = students,
+                teachers = teachers
             )
         }.getOrNull()
     }
@@ -215,6 +273,37 @@ object SchoolJsonSerializer {
                 })
             }
             put("students", arr)
+        }
+        return root.toString(2)
+    }
+
+    fun serializeTeachersSnapshot(
+        schoolName: String,
+        academicYear: String,
+        teachers: List<TeacherEntity>
+    ): String {
+        val root = JSONObject().apply {
+            put("schoolName", schoolName)
+            put("academicYear", academicYear)
+            put("updatedAt", System.currentTimeMillis())
+            put("teachersCount", teachers.size)
+            val arr = JSONArray()
+            teachers.forEach { t ->
+                arr.put(JSONObject().apply {
+                    put("id", t.id)
+                    put("matricule", t.matricule)
+                    put("lastName", t.lastName)
+                    put("firstName", t.firstName)
+                    put("birthDateAndPlace", t.birthDateAndPlace)
+                    put("role", t.role)
+                    put("subjects", t.subjects)
+                    put("phone", t.phone)
+                    put("startDate", t.startDate)
+                    put("hasPhoto", !t.photoPath.isNullOrBlank() || !t.drivePhotoFileId.isNullOrBlank())
+                    put("drivePhotoFileId", t.drivePhotoFileId ?: JSONObject.NULL)
+                })
+            }
+            put("teachers", arr)
         }
         return root.toString(2)
     }

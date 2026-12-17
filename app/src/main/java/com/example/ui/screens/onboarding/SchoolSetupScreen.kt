@@ -78,6 +78,7 @@ import com.example.data.model.CardTemplateType
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.CountryCatalog
 import com.example.data.model.DriveSyncUiState
+import com.example.data.model.TeacherAccentColorPresets
 import com.example.ui.components.CountryPickerDialog
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.DriveSyncStatusBanner
@@ -477,14 +478,27 @@ fun SchoolSetupScreen(
                         )
                     }
 
-                    OutlinedTextField(
-                        value = profile.matriculePrefix,
-                        onValueChange = { v -> viewModel.updateProfile { it.copy(matriculePrefix = v) } },
-                        label = { Text("Préfixe de matricule automatique") },
-                        placeholder = { Text("Ex. ${AcademicYearDefaults.defaultMatriculePrefix()}") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = profile.matriculePrefix,
+                            onValueChange = { v -> viewModel.updateProfile { it.copy(matriculePrefix = v) } },
+                            label = { Text("Préfixe élèves") },
+                            placeholder = { Text(AcademicYearDefaults.defaultMatriculePrefix()) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = profile.teacherMatriculePrefix,
+                            onValueChange = { v -> viewModel.updateProfile { it.copy(teacherMatriculePrefix = v) } },
+                            label = { Text("Préfixe enseignants") },
+                            placeholder = { Text(AcademicYearDefaults.defaultTeacherMatriculePrefix()) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
                     // Signature / Cachet optionnel
                     Row(
@@ -735,7 +749,7 @@ fun SchoolSetupScreen(
                         }
                     }
 
-                    Text(text = "Couleur d'accent :", style = MaterialTheme.typography.labelMedium)
+                    Text(text = "Couleur d'accent (cartes élèves) :", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         accentOptions.forEach { hex ->
                             val selected = profile.accentColorHex.equals(hex, ignoreCase = true)
@@ -747,6 +761,38 @@ fun SchoolSetupScreen(
                                     .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Gray, CircleShape)
                                     .clickable { viewModel.updateProfile { it.copy(accentColorHex = hex) } }
                             )
+                        }
+                    }
+
+                    Text(text = "Couleur d'accent (cartes professionnelles enseignants) :", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TeacherAccentColorPresets.colors.forEach { (hex, label) ->
+                            val selected = profile.teacherAccentColorHex.equals(hex, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                ),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.clickable {
+                                    viewModel.updateProfile { it.copy(teacherAccentColorHex = hex) }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(android.graphics.Color.parseColor(hex)))
+                                    )
+                                    Text(text = label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
 

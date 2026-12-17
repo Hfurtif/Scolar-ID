@@ -19,12 +19,14 @@ import com.example.R
 import com.example.data.model.CardTemplateType
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 import java.io.File
 import java.util.Locale
 
 /**
  * Moteur de rendu haute définition (300 DPI, format CR80 : 85,6 × 54 mm -> 1011 × 638 px)
- * générant le Recto et le Verso des deux modèles de carte (« Classique » et « Moderne »).
+ * générant le Recto et le Verso des deux modèles de carte (« Classique » et « Moderne »)
+ * pour les élèves (« CARTE D'IDENTITÉ SCOLAIRE ») et le personnel enseignant (« CARTE PROFESSIONNELLE »).
  *
  * Règle stricte : seul le logo importé par l'école est affiché sur les cartes.
  * Aucun logo générique ou par défaut n'est jamais dessiné.
@@ -37,6 +39,24 @@ class CardBitmapRenderer(private val context: Context) {
         const val CORNER_RADIUS_PX = 36f
         private const val MAX_SOURCE_BITMAP_PX = 800
     }
+
+    private data class CardField(
+        val label: String,
+        val value: String,
+        val isMono: Boolean = false,
+        val isBold: Boolean = false
+    )
+
+    private data class CardRenderSpec(
+        val accentColorHex: String,
+        val photoPath: String?,
+        val qrContent: String,
+        val footerTitleClassic: String,
+        val footerTitleModern: String,
+        val rectoFieldsClassic: List<CardField>,
+        val rectoFieldsModern: List<CardField>,
+        val versoFields: List<CardField>
+    )
 
     private val sansTypeface: Typeface =
         ResourcesCompat.getFont(context, R.font.plus_jakarta_sans) ?: Typeface.SANS_SERIF
@@ -51,10 +71,10 @@ class CardBitmapRenderer(private val context: Context) {
         classroomName: String,
         clipRoundedCorners: Boolean = true
     ): Bitmap {
-        val template = CardTemplateType.fromString(school.cardTemplate)
-        return when (template) {
-            CardTemplateType.CLASSIC -> renderClassicRecto(school, student, classroomName, clipRoundedCorners)
-            CardTemplateType.MODERN -> renderModernRecto(school, student, classroomName, clipRoundedCorners)
+        val spec = buildStudentSpec(school, student, classroomName)
+        return when (CardTemplateType.fromString(school.cardTemplate)) {
+            CardTemplateType.CLASSIC -> renderClassicRecto(school, spec, clipRoundedCorners)
+            CardTemplateType.MODERN -> renderModernRecto(school, spec, clipRoundedCorners)
         }
     }
 
@@ -64,11 +84,113 @@ class CardBitmapRenderer(private val context: Context) {
         classroomName: String,
         clipRoundedCorners: Boolean = true
     ): Bitmap {
-        val template = CardTemplateType.fromString(school.cardTemplate)
-        return when (template) {
-            CardTemplateType.CLASSIC -> renderClassicVerso(school, student, classroomName, clipRoundedCorners)
-            CardTemplateType.MODERN -> renderModernVerso(school, student, classroomName, clipRoundedCorners)
+        val spec = buildStudentSpec(school, student, classroomName)
+        return when (CardTemplateType.fromString(school.cardTemplate)) {
+            CardTemplateType.CLASSIC -> renderClassicVerso(school, spec, clipRoundedCorners)
+            CardTemplateType.MODERN -> renderModernVerso(school, spec, clipRoundedCorners)
         }
+    }
+
+    fun renderTeacherRecto(
+        school: SchoolProfileEntity,
+        teacher: TeacherEntity,
+        clipRoundedCorners: Boolean = true
+    ): Bitmap {
+        val spec = buildTeacherSpec(school, teacher)
+        return when (CardTemplateType.fromString(school.cardTemplate)) {
+            CardTemplateType.CLASSIC -> renderClassicRecto(school, spec, clipRoundedCorners)
+            CardTemplateType.MODERN -> renderModernRecto(school, spec, clipRoundedCorners)
+        }
+    }
+
+    fun renderTeacherVerso(
+        school: SchoolProfileEntity,
+        teacher: TeacherEntity,
+        clipRoundedCorners: Boolean = true
+    ): Bitmap {
+        val spec = buildTeacherSpec(school, teacher)
+        return when (CardTemplateType.fromString(school.cardTemplate)) {
+            CardTemplateType.CLASSIC -> renderClassicVerso(school, spec, clipRoundedCorners)
+            CardTemplateType.MODERN -> renderModernVerso(school, spec, clipRoundedCorners)
+        }
+    }
+
+    private fun buildStudentSpec(
+        school: SchoolProfileEntity,
+        student: StudentEntity,
+        classroomName: String
+    ): CardRenderSpec {
+        val upperLast = student.lastName.uppercase(Locale.FRENCH)
+        return CardRenderSpec(
+            accentColorHex = school.accentColorHex,
+            photoPath = student.photoPath,
+            qrContent = "MATRICULE:${student.matricule}|NOM:${student.lastName} ${student.firstName}|ECOLE:${school.name}",
+            footerTitleClassic = "CARTE D'IDENTITÉ SCOLAIRE",
+            footerTitleModern = "CARTE D'IDENTITÉ SCOLAIRE – Ensemble pour une éducation d'excellence",
+            rectoFieldsClassic = listOf(
+                CardField("NOM", upperLast, isBold = true),
+                CardField("PRÉNOM", student.firstName, isBold = true),
+                CardField("DATE ET LIEU DE NAISSANCE", student.birthDateAndPlace),
+                CardField("CLASSE", classroomName, isBold = true),
+                CardField("MATRICULE", student.matricule, isMono = true, isBold = true),
+                CardField("CONTACT DES PARENTS", student.parentContact)
+            ),
+            rectoFieldsModern = listOf(
+                CardField("Nom", upperLast, isBold = true),
+                CardField("Prénom", student.firstName, isBold = true),
+                CardField("Date et lieu de naissance", student.birthDateAndPlace),
+                CardField("Classe", classroomName, isBold = true),
+                CardField("Matricule", student.matricule, isMono = true, isBold = true),
+                CardField("Contact des parents", student.parentContact)
+            ),
+            versoFields = listOf(
+                CardField("ANNÉE SCOLAIRE", school.academicYear, isBold = true),
+                CardField("MATRICULE", student.matricule, isMono = true, isBold = true),
+                CardField("CLASSE", classroomName, isBold = true),
+                CardField("CONTACT DES PARENTS", student.parentContact)
+            )
+        )
+    }
+
+    private fun buildTeacherSpec(
+        school: SchoolProfileEntity,
+        teacher: TeacherEntity
+    ): CardRenderSpec {
+        val upperLast = teacher.lastName.uppercase(Locale.FRENCH)
+        val roleText = teacher.role.ifBlank { "Enseignant" }
+        val subjectsText = teacher.subjects.ifBlank { "Toutes matières / Administration" }
+        val fourthVerso = if (teacher.startDate.isNotBlank()) {
+            CardField("EN SERVICE DEPUIS", teacher.startDate, isBold = true)
+        } else {
+            CardField("MATRICULE", teacher.matricule, isMono = true, isBold = true)
+        }
+        return CardRenderSpec(
+            accentColorHex = school.teacherAccentColorHex.ifBlank { "#14532D" },
+            photoPath = teacher.photoPath,
+            qrContent = "MATRICULE:${teacher.matricule}|NOM:${teacher.lastName} ${teacher.firstName}|FONCTION:$roleText|ECOLE:${school.name}",
+            footerTitleClassic = "CARTE PROFESSIONNELLE",
+            footerTitleModern = "CARTE PROFESSIONNELLE – Ensemble pour une éducation d'excellence",
+            rectoFieldsClassic = listOf(
+                CardField("NOM", upperLast, isBold = true),
+                CardField("PRÉNOM", teacher.firstName, isBold = true),
+                CardField("FONCTION", roleText, isBold = true),
+                CardField("MATIÈRE(S)", subjectsText),
+                CardField("MATRICULE", teacher.matricule, isMono = true, isBold = true)
+            ),
+            rectoFieldsModern = listOf(
+                CardField("Nom", upperLast, isBold = true),
+                CardField("Prénom", teacher.firstName, isBold = true),
+                CardField("Fonction", roleText, isBold = true),
+                CardField("Matière(s)", subjectsText),
+                CardField("Matricule", teacher.matricule, isMono = true, isBold = true)
+            ),
+            versoFields = listOf(
+                CardField("ANNÉE SCOLAIRE", school.academicYear, isBold = true),
+                CardField("TÉLÉPHONE", teacher.phone, isBold = true),
+                CardField("DATE ET LIEU DE NAISSANCE", teacher.birthDateAndPlace),
+                fourthVerso
+            )
+        )
     }
 
     // =========================================================================
@@ -76,14 +198,13 @@ class CardBitmapRenderer(private val context: Context) {
     // =========================================================================
     private fun renderClassicRecto(
         school: SchoolProfileEntity,
-        student: StudentEntity,
-        classroomName: String,
+        spec: CardRenderSpec,
         clipRoundedCorners: Boolean
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH_PX, CARD_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val primary = parseColorSafe(school.primaryColorHex, Color.parseColor("#0F2744"))
-        val accent = parseColorSafe(school.accentColorHex, Color.parseColor("#D4AF37"))
+        val accent = parseColorSafe(spec.accentColorHex, Color.parseColor("#D4AF37"))
 
         val w = CARD_WIDTH_PX.toFloat()
         val h = CARD_HEIGHT_PX.toFloat()
@@ -113,7 +234,7 @@ class CardBitmapRenderer(private val context: Context) {
         }
         canvas.drawPath(headerPath, headerPaint)
 
-        // Vague dorée de séparation
+        // Vague d'accent de séparation
         val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 9f
@@ -136,7 +257,7 @@ class CardBitmapRenderer(private val context: Context) {
             34f
         }
 
-        // Nom de l'école en majuscules, devise en doré, téléphone
+        // Nom de l'école en majuscules, devise, téléphone
         val schoolNameText = school.name.ifBlank { "ÉTABLISSEMENT SCOLAIRE" }.uppercase(Locale.FRENCH)
         drawEllipsizedText(
             canvas = canvas,
@@ -179,29 +300,33 @@ class CardBitmapRenderer(private val context: Context) {
             )
         }
 
-        // Grande photo de l'élève à gauche encadrée en doré
+        // Grande photo à gauche encadrée avec la couleur d'accent
         val photoRect = RectF(34f, 184f, 294f, 514f)
-        drawStudentPhotoBox(canvas, student.photoPath, photoRect, borderColor = accent, borderWidth = 6f, cornerRadius = 14f)
+        drawPhotoBox(canvas, spec.photoPath, photoRect, borderColor = accent, borderWidth = 6f, cornerRadius = 14f)
 
         // Champs à droite
         val fieldX = 330f
         val fieldMaxW = w - fieldX - 34f
-        var curY = 204f
-        val rowStep = 55f
+        val fields = spec.rectoFieldsClassic
+        var curY = if (fields.size <= 5) 212f else 204f
+        val rowStep = if (fields.size <= 5) 66f else 55f
 
-        drawLabelValueRow(canvas, "NOM", student.lastName.uppercase(Locale.FRENCH), fieldX, curY, fieldMaxW, primary, isValueBold = true)
-        curY += rowStep
-        drawLabelValueRow(canvas, "PRÉNOM", student.firstName, fieldX, curY, fieldMaxW, primary, isValueBold = true)
-        curY += rowStep
-        drawLabelValueRow(canvas, "DATE ET LIEU DE NAISSANCE", student.birthDateAndPlace, fieldX, curY, fieldMaxW, primary)
-        curY += rowStep
-        drawLabelValueRow(canvas, "CLASSE", classroomName, fieldX, curY, fieldMaxW, primary, isValueBold = true)
-        curY += rowStep
-        drawLabelValueRow(canvas, "MATRICULE", student.matricule, fieldX, curY, fieldMaxW, primary, isMono = true, isValueBold = true)
-        curY += rowStep
-        drawLabelValueRow(canvas, "CONTACT DES PARENTS", student.parentContact, fieldX, curY, fieldMaxW, primary)
+        fields.forEach { field ->
+            drawLabelValueRow(
+                canvas = canvas,
+                label = field.label,
+                value = field.value,
+                x = fieldX,
+                baselineY = curY,
+                maxWidth = fieldMaxW,
+                primaryColor = primary,
+                isMono = field.isMono,
+                isValueBold = field.isBold
+            )
+            curY += rowStep
+        }
 
-        // Bandeau doré en bas « CARTE D'IDENTITÉ SCOLAIRE » + petit drapeau du pays
+        // Bandeau en bas + petit drapeau du pays
         val footerTop = h - 76f
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
         canvas.drawRect(0f, footerTop, w, h, footerPaint)
@@ -212,12 +337,11 @@ class CardBitmapRenderer(private val context: Context) {
             textSize = 26f
             letterSpacing = 0.08f
         }
-        canvas.drawText("CARTE D'IDENTITÉ SCOLAIRE", 34f, footerTop + 47f, footerTextPaint)
+        drawEllipsizedText(canvas, spec.footerTitleClassic, 34f, footerTop + 47f, w - 160f, footerTextPaint)
 
         val flagRect = RectF(w - 114f, footerTop + 14f, w - 34f, footerTop + 62f)
         FlagRenderer.drawFlag(canvas, school.countryCode, flagRect)
 
-        // Bordure extérieure légère si coins arrondis
         if (clipRoundedCorners) {
             drawOuterCardStroke(canvas, w, h)
         }
@@ -230,14 +354,13 @@ class CardBitmapRenderer(private val context: Context) {
     // =========================================================================
     private fun renderClassicVerso(
         school: SchoolProfileEntity,
-        student: StudentEntity,
-        classroomName: String,
+        spec: CardRenderSpec,
         clipRoundedCorners: Boolean
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH_PX, CARD_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val primary = parseColorSafe(school.primaryColorHex, Color.parseColor("#0F2744"))
-        val accent = parseColorSafe(school.accentColorHex, Color.parseColor("#D4AF37"))
+        val accent = parseColorSafe(spec.accentColorHex, Color.parseColor("#D4AF37"))
 
         val w = CARD_WIDTH_PX.toFloat()
         val h = CARD_HEIGHT_PX.toFloat()
@@ -333,13 +456,20 @@ class CardBitmapRenderer(private val context: Context) {
         val leftX = 42f
         val leftMaxW = 470f
         var y = 212f
-        drawLabelValueRow(canvas, "ANNÉE SCOLAIRE", school.academicYear, leftX, y, leftMaxW, primary, isValueBold = true)
-        y += 74f
-        drawLabelValueRow(canvas, "MATRICULE", student.matricule, leftX, y, leftMaxW, primary, isMono = true, isValueBold = true)
-        y += 74f
-        drawLabelValueRow(canvas, "CLASSE", classroomName, leftX, y, leftMaxW, primary, isValueBold = true)
-        y += 74f
-        drawLabelValueRow(canvas, "CONTACT DES PARENTS", student.parentContact, leftX, y, leftMaxW, primary)
+        spec.versoFields.forEach { field ->
+            drawLabelValueRow(
+                canvas = canvas,
+                label = field.label,
+                value = field.value,
+                x = leftX,
+                baselineY = y,
+                maxWidth = leftMaxW,
+                primaryColor = primary,
+                isMono = field.isMono,
+                isValueBold = field.isBold
+            )
+            y += 74f
+        }
 
         // Case « SIGNATURE DE LA DIRECTION » à droite
         val sigBox = RectF(552f, 198f, w - 40f, 502f)
@@ -430,14 +560,13 @@ class CardBitmapRenderer(private val context: Context) {
     // =========================================================================
     private fun renderModernRecto(
         school: SchoolProfileEntity,
-        student: StudentEntity,
-        classroomName: String,
+        spec: CardRenderSpec,
         clipRoundedCorners: Boolean
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH_PX, CARD_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val primary = parseColorSafe(school.primaryColorHex, Color.parseColor("#0F2744"))
-        val accent = parseColorSafe(school.accentColorHex, Color.parseColor("#D4AF37"))
+        val accent = parseColorSafe(spec.accentColorHex, Color.parseColor("#D4AF37"))
 
         val w = CARD_WIDTH_PX.toFloat()
         val h = CARD_HEIGHT_PX.toFloat()
@@ -453,7 +582,7 @@ class CardBitmapRenderer(private val context: Context) {
         canvas.drawColor(Color.parseColor("#F8FAFD"))
         drawSchoolBuildingIllustration(canvas, w, h, primary)
 
-        // En-tête bleu marine moderne avec accent oblique
+        // En-tête bleu marine moderne avec accent
         val headerH = 128f
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, 0f, w, headerH, primary, lighten(primary, 0.14f), Shader.TileMode.CLAMP)
@@ -502,13 +631,12 @@ class CardBitmapRenderer(private val context: Context) {
             )
         }
 
-        // Photo de l'élève à gauche (haut) + QR code en bas à gauche
+        // Photo à gauche (haut) + QR code en bas à gauche
         val photoRect = RectF(32f, 152f, 234f, 404f)
-        drawStudentPhotoBox(canvas, student.photoPath, photoRect, borderColor = primary, borderWidth = 4f, cornerRadius = 16f)
+        drawPhotoBox(canvas, spec.photoPath, photoRect, borderColor = primary, borderWidth = 4f, cornerRadius = 16f)
 
-        val qrContent = "MATRICULE:${student.matricule}|NOM:${student.lastName} ${student.firstName}|ECOLE:${school.name}"
         val qrSize = 148
-        val qrBitmap = QrCodeGenerator.generate(qrContent, sizePx = qrSize, foregroundColor = primary, backgroundColor = Color.WHITE)
+        val qrBitmap = QrCodeGenerator.generate(spec.qrContent, sizePx = qrSize, foregroundColor = primary, backgroundColor = Color.WHITE)
         val qrBgRect = RectF(59f, 416f, 207f, 564f)
         canvas.drawRoundRect(qrBgRect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         canvas.drawRoundRect(qrBgRect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -540,28 +668,32 @@ class CardBitmapRenderer(private val context: Context) {
 
         val fx = infoCardRect.left + 22f
         val fMaxW = infoCardRect.width() - 44f
-        var fy = infoCardRect.top + 36f
-        val step = 64f
-        drawLabelValueRow(canvas, "Nom", student.lastName.uppercase(Locale.FRENCH), fx, fy, fMaxW, primary, isValueBold = true)
-        fy += step
-        drawLabelValueRow(canvas, "Prénom", student.firstName, fx, fy, fMaxW, primary, isValueBold = true)
-        fy += step
-        drawLabelValueRow(canvas, "Date et lieu de naissance", student.birthDateAndPlace, fx, fy, fMaxW, primary)
-        fy += step
-        drawLabelValueRow(canvas, "Classe", classroomName, fx, fy, fMaxW, primary, isValueBold = true)
-        fy += step
-        drawLabelValueRow(canvas, "Matricule", student.matricule, fx, fy, fMaxW, primary, isMono = true, isValueBold = true)
-        fy += step
-        drawLabelValueRow(canvas, "Contact des parents", student.parentContact, fx, fy, fMaxW, primary)
+        val fields = spec.rectoFieldsModern
+        var fy = if (fields.size <= 5) infoCardRect.top + 46f else infoCardRect.top + 36f
+        val step = if (fields.size <= 5) 74f else 64f
+        fields.forEach { field ->
+            drawLabelValueRow(
+                canvas = canvas,
+                label = field.label,
+                value = field.value,
+                x = fx,
+                baselineY = fy,
+                maxWidth = fMaxW,
+                primaryColor = primary,
+                isMono = field.isMono,
+                isValueBold = field.isBold
+            )
+            fy += step
+        }
 
-        // Bandeau bas : « CARTE D'IDENTITÉ SCOLAIRE – Ensemble pour une éducation d'excellence »
+        // Bandeau bas
         val footerTop = h - 62f
         canvas.drawRect(0f, footerTop, w, h, Paint().apply { color = primary })
         canvas.drawRect(0f, footerTop, w, footerTop + 5f, Paint().apply { color = accent })
 
         drawEllipsizedText(
             canvas,
-            "CARTE D'IDENTITÉ SCOLAIRE – Ensemble pour une éducation d'excellence",
+            spec.footerTitleModern,
             28f,
             footerTop + 40f,
             w - 56f,
@@ -584,14 +716,13 @@ class CardBitmapRenderer(private val context: Context) {
     // =========================================================================
     private fun renderModernVerso(
         school: SchoolProfileEntity,
-        student: StudentEntity,
-        classroomName: String,
+        spec: CardRenderSpec,
         clipRoundedCorners: Boolean
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(CARD_WIDTH_PX, CARD_HEIGHT_PX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val primary = parseColorSafe(school.primaryColorHex, Color.parseColor("#0F2744"))
-        val accent = parseColorSafe(school.accentColorHex, Color.parseColor("#D4AF37"))
+        val accent = parseColorSafe(spec.accentColorHex, Color.parseColor("#D4AF37"))
 
         val w = CARD_WIDTH_PX.toFloat()
         val h = CARD_HEIGHT_PX.toFloat()
@@ -616,20 +747,28 @@ class CardBitmapRenderer(private val context: Context) {
             logoBitmap.recycle()
         }
 
-        // Étiquettes sur fond bleu (primary) à gauche
+        // Étiquettes à gauche
         val badgeLeft = 36f
         val badgeRight = 520f
         val badgeH = 92f
         val gap = 18f
         var curTop = 64f
 
-        drawBlueBadgeField(canvas, "ANNÉE SCOLAIRE", school.academicYear, badgeLeft, curTop, badgeRight, curTop + badgeH, primary, accent)
-        curTop += badgeH + gap
-        drawBlueBadgeField(canvas, "MATRICULE", student.matricule, badgeLeft, curTop, badgeRight, curTop + badgeH, primary, accent, isMono = true)
-        curTop += badgeH + gap
-        drawBlueBadgeField(canvas, "CLASSE", classroomName, badgeLeft, curTop, badgeRight, curTop + badgeH, primary, accent)
-        curTop += badgeH + gap
-        drawBlueBadgeField(canvas, "CONTACT DES PARENTS", student.parentContact, badgeLeft, curTop, badgeRight, curTop + badgeH, primary, accent)
+        spec.versoFields.forEach { field ->
+            drawBlueBadgeField(
+                canvas = canvas,
+                label = field.label,
+                value = field.value,
+                left = badgeLeft,
+                top = curTop,
+                right = badgeRight,
+                bottom = curTop + badgeH,
+                primary = primary,
+                accent = accent,
+                isMono = field.isMono
+            )
+            curTop += badgeH + gap
+        }
 
         // Signature de la direction à droite
         val sigBox = RectF(552f, 64f, w - 36f, 486f)
@@ -687,7 +826,7 @@ class CardBitmapRenderer(private val context: Context) {
             )
         }
 
-        // Pied de page : adresse/propriété à gauche + slogan de l'école en bas à droite
+        // Pied de page : mention propriété / adresse à gauche + slogan de l'école en bas à droite
         val footerTop = h - 76f
         canvas.drawLine(36f, footerTop, w - 36f, footerTop, Paint().apply {
             color = Color.argb(60, Color.red(primary), Color.green(primary), Color.blue(primary))
@@ -696,14 +835,14 @@ class CardBitmapRenderer(private val context: Context) {
 
         drawEllipsizedText(
             canvas,
-            school.cityAddress.ifBlank { school.name },
+            "Cette carte est la propriété de l'établissement${if (school.cityAddress.isNotBlank()) " • ${school.cityAddress}" else ""}",
             36f,
             h - 32f,
             450f,
             TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#475569")
                 typeface = sansTypeface
-                textSize = 18f
+                textSize = 16f
             }
         )
 
@@ -729,7 +868,7 @@ class CardBitmapRenderer(private val context: Context) {
     // UTILITAIRES DE DESSIN
     // =========================================================================
 
-    private fun drawStudentPhotoBox(
+    private fun drawPhotoBox(
         canvas: Canvas,
         photoPath: String?,
         rect: RectF,
@@ -818,8 +957,12 @@ class CardBitmapRenderer(private val context: Context) {
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
         )
 
+        val accentLum = (0.299 * Color.red(accent) + 0.587 * Color.green(accent) + 0.114 * Color.blue(accent)) / 255.0
+        val primaryLum = (0.299 * Color.red(primary) + 0.587 * Color.green(primary) + 0.114 * Color.blue(primary)) / 255.0
+        val labelColor = if (kotlin.math.abs(accentLum - primaryLum) >= 0.25) accent else Color.WHITE
+
         val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
+            color = labelColor
             typeface = Typeface.create(sansTypeface, Typeface.BOLD)
             textSize = 15f
             letterSpacing = 0.06f
@@ -839,12 +982,9 @@ class CardBitmapRenderer(private val context: Context) {
             color = Color.argb(18, Color.red(primary), Color.green(primary), Color.blue(primary))
             style = Paint.Style.FILL
         }
-        // Silhouette architecturale discrète d'un bâtiment scolaire à droite
         val baseBottom = h - 62f
         val leftX = w * 0.42f
-        // Corps principal
         canvas.drawRect(leftX, baseBottom - 180f, w - 36f, baseBottom, paint)
-        // Fronton triangulaire central
         val centerX = (leftX + w - 36f) / 2f
         val pediment = Path().apply {
             moveTo(centerX - 130f, baseBottom - 180f)
@@ -853,7 +993,6 @@ class CardBitmapRenderer(private val context: Context) {
             close()
         }
         canvas.drawPath(pediment, paint)
-        // Colonnes décoratives
         val colPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(24, 255, 255, 255)
         }

@@ -6,21 +6,24 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 
 @Database(
     entities = [
         SchoolProfileEntity::class,
         ClassroomEntity::class,
         StudentEntity::class,
+        TeacherEntity::class,
         PendingDriveUploadEntity::class,
         PendingDriveDeletionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -86,10 +89,71 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val defaultTeacherPrefix = AcademicYearDefaults.defaultTeacherMatriculePrefix()
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "teacherMatriculePrefix",
+                    "TEXT NOT NULL DEFAULT '$defaultTeacherPrefix'"
+                )
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "teacherAccentColorHex",
+                    "TEXT NOT NULL DEFAULT '#14532D'"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `teachers` (
+                        `id` TEXT NOT NULL,
+                        `schoolId` TEXT NOT NULL,
+                        `lastName` TEXT NOT NULL,
+                        `firstName` TEXT NOT NULL,
+                        `birthDateAndPlace` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `subjects` TEXT NOT NULL,
+                        `matricule` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `photoPath` TEXT,
+                        `drivePhotoFileId` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_teachers_schoolId` ON `teachers` (`schoolId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_teachers_schoolId_matricule` ON `teachers` (`schoolId`, `matricule`)"
+                )
+            }
+        }
+
         val MIGRATION_1_3 = object : Migration(1, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_1_2.migrate(db)
                 MIGRATION_2_3.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_4 = object : Migration(2, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_4 = object : Migration(1, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_2.migrate(db)
+                MIGRATION_2_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
             }
         }
 
@@ -120,7 +184,14 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                     ScolarIdDatabase::class.java,
                     "scolarid_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_1_3,
+                        MIGRATION_2_4,
+                        MIGRATION_1_4
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

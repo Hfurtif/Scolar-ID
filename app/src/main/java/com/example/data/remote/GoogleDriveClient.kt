@@ -30,6 +30,7 @@ data class DriveFolderHierarchy(
     val logoFolderId: String,
     val classesFolderId: String,
     val studentsFolderId: String,
+    val teachersFolderId: String,
     val photosFolderId: String,
     val cardsPdfFolderId: String
 ) {
@@ -37,6 +38,7 @@ data class DriveFolderHierarchy(
         SUBFOLDER_LOGO -> logoFolderId
         SUBFOLDER_CLASSES -> classesFolderId
         SUBFOLDER_STUDENTS -> studentsFolderId
+        SUBFOLDER_TEACHERS -> teachersFolderId
         SUBFOLDER_PHOTOS -> photosFolderId
         SUBFOLDER_CARDS_PDF -> cardsPdfFolderId
         else -> rootFolderId
@@ -47,6 +49,7 @@ data class DriveFolderHierarchy(
         const val SUBFOLDER_LOGO = "Logo"
         const val SUBFOLDER_CLASSES = "Classes"
         const val SUBFOLDER_STUDENTS = "Élèves"
+        const val SUBFOLDER_TEACHERS = "Enseignants"
         const val SUBFOLDER_PHOTOS = "Photos"
         const val SUBFOLDER_CARDS_PDF = "Cartes PDF"
     }
@@ -81,6 +84,7 @@ class GoogleDriveClient {
             val logoId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_LOGO, rootId)
             val classesId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_CLASSES, rootId)
             val studentsId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_STUDENTS, rootId)
+            val teachersId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_TEACHERS, rootId)
             val photosId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_PHOTOS, rootId)
             val cardsPdfId = findOrCreateFolder(accessToken, DriveFolderHierarchy.SUBFOLDER_CARDS_PDF, rootId)
 
@@ -89,6 +93,7 @@ class GoogleDriveClient {
                 logoFolderId = logoId,
                 classesFolderId = classesId,
                 studentsFolderId = studentsId,
+                teachersFolderId = teachersId,
                 photosFolderId = photosId,
                 cardsPdfFolderId = cardsPdfId
             )

@@ -26,9 +26,11 @@ data class SchoolProfileEntity(
     val signaturePath: String? = null,
     val academicYear: String = AcademicYearDefaults.currentAcademicYear(),
     val matriculePrefix: String = AcademicYearDefaults.defaultMatriculePrefix(),
+    val teacherMatriculePrefix: String = AcademicYearDefaults.defaultTeacherMatriculePrefix(),
     val cardTemplate: String = CardTemplateType.CLASSIC.name,
     val primaryColorHex: String = "#0F2744",
     val accentColorHex: String = "#D4AF37",
+    val teacherAccentColorHex: String = "#14532D",
     val isSetupComplete: Boolean = false,
     val driveRootFolderId: String? = null,
     val driveJsonFileId: String? = null,
@@ -92,6 +94,48 @@ data class StudentEntity(
             birthDateAndPlace.isNotBlank() &&
             matricule.isNotBlank() &&
             parentContact.isNotBlank() &&
+            !photoPath.isNullOrBlank()
+}
+
+/**
+ * Enseignant ou membre du personnel de l'établissement.
+ * Le couple (schoolId, matricule) est unique pour empêcher tout doublon dans l'école.
+ */
+@Entity(
+    tableName = "teachers",
+    indices = [
+        Index(value = ["schoolId"]),
+        Index(value = ["schoolId", "matricule"], unique = true)
+    ]
+)
+data class TeacherEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val schoolId: String,
+    val lastName: String,
+    val firstName: String,
+    val birthDateAndPlace: String = "",
+    val role: String = "Enseignant",
+    val subjects: String = "",
+    val matricule: String,
+    val phone: String = "",
+    val startDate: String = "",
+    val photoPath: String? = null,
+    val drivePhotoFileId: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    /**
+     * Une carte professionnelle est complète lorsque les informations essentielles et la photo sont renseignées
+     * (la date de début de service est optionnelle).
+     */
+    val isCardComplete: Boolean
+        get() = lastName.isNotBlank() &&
+            firstName.isNotBlank() &&
+            birthDateAndPlace.isNotBlank() &&
+            role.isNotBlank() &&
+            subjects.isNotBlank() &&
+            matricule.isNotBlank() &&
+            phone.isNotBlank() &&
             !photoPath.isNullOrBlank()
 }
 

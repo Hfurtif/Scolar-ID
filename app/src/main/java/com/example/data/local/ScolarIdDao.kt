@@ -12,6 +12,7 @@ import com.example.data.model.PendingDriveDeletionEntity
 import com.example.data.model.PendingDriveUploadEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -104,6 +105,37 @@ interface ScolarIdDao {
     @Query("DELETE FROM students WHERE schoolId = :schoolId")
     suspend fun deleteAllStudents(schoolId: String)
 
+    // --- Enseignants ---
+    @Query("SELECT * FROM teachers WHERE schoolId = :schoolId ORDER BY lastName ASC, firstName ASC")
+    fun observeTeachersBySchool(schoolId: String): Flow<List<TeacherEntity>>
+
+    @Query("SELECT * FROM teachers WHERE schoolId = :schoolId ORDER BY lastName ASC, firstName ASC")
+    suspend fun getTeachersBySchool(schoolId: String): List<TeacherEntity>
+
+    @Query("SELECT * FROM teachers WHERE id = :teacherId AND schoolId = :schoolId LIMIT 1")
+    suspend fun getTeacherById(schoolId: String, teacherId: String): TeacherEntity?
+
+    @Query("SELECT * FROM teachers WHERE schoolId = :schoolId AND LOWER(matricule) = LOWER(:matricule) LIMIT 1")
+    suspend fun getTeacherByMatricule(schoolId: String, matricule: String): TeacherEntity?
+
+    @Query("SELECT matricule FROM teachers WHERE schoolId = :schoolId")
+    suspend fun getAllTeacherMatricules(schoolId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertTeacher(teacher: TeacherEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeachers(teachers: List<TeacherEntity>)
+
+    @Update
+    suspend fun updateTeacher(teacher: TeacherEntity)
+
+    @Query("DELETE FROM teachers WHERE id = :teacherId AND schoolId = :schoolId")
+    suspend fun deleteTeacher(schoolId: String, teacherId: String)
+
+    @Query("DELETE FROM teachers WHERE schoolId = :schoolId")
+    suspend fun deleteAllTeachers(schoolId: String)
+
     // --- File d'attente Google Drive ---
     @Query("SELECT * FROM pending_drive_uploads WHERE schoolId = :schoolId ORDER BY createdAt ASC")
     fun observePendingUploads(schoolId: String): Flow<List<PendingDriveUploadEntity>>
@@ -143,18 +175,22 @@ interface ScolarIdDao {
     suspend fun replaceSchoolDataFromCloud(
         profile: SchoolProfileEntity,
         classrooms: List<ClassroomEntity>,
-        students: List<StudentEntity>
+        students: List<StudentEntity>,
+        teachers: List<TeacherEntity> = emptyList()
     ) {
         deleteAllStudents(profile.schoolId)
+        deleteAllTeachers(profile.schoolId)
         deleteAllClassrooms(profile.schoolId)
         upsertSchoolProfile(profile)
         if (classrooms.isNotEmpty()) insertClassrooms(classrooms)
         if (students.isNotEmpty()) insertStudents(students)
+        if (teachers.isNotEmpty()) insertTeachers(teachers)
     }
 
     @Transaction
     suspend fun wipeLocalSchoolData(schoolId: String) {
         deleteAllStudents(schoolId)
+        deleteAllTeachers(schoolId)
         deleteAllClassrooms(schoolId)
         deleteAllPendingUploads(schoolId)
         deleteAllPendingDeletions(schoolId)

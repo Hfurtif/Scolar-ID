@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -22,7 +23,8 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Gère la génération haute qualité de PDF A4 mis en page (8 cartes CR80 par feuille A4,
- * traits de coupe, alignement miroir recto/verso pour impression recto-verso) ainsi que l'export PNG / ZIP.
+ * traits de coupe, alignement miroir recto/verso pour impression recto-verso) ainsi que l'export PNG / ZIP
+ * pour les élèves comme pour les enseignants.
  */
 class CardExportManager(
     private val context: Context,
@@ -47,21 +49,139 @@ class CardExportManager(
     private val exportsDir: File
         get() = File(context.cacheDir, "exports").apply { mkdirs() }
 
-    /**
-     * Génère un PDF A4 contenant le Recto et le Verso d'un seul élève avec traits de coupe.
-     */
+    // =========================================================================
+    // ÉLÈVES
+    // =========================================================================
+
     suspend fun generateSingleStudentPdf(
         school: SchoolProfileEntity,
         student: StudentEntity,
         classroomName: String
+    ): File {
+        val safeMat = sanitizeFilename(student.matricule)
+        return generateSingleCardPdfInternal(
+            headerTitle = "${school.name} — ${student.lastName} ${student.firstName} (${student.matricule})",
+            outFileName = "carte_${safeMat}.pdf",
+            renderRecto = { renderer.renderRecto(school, student, classroomName, clipRoundedCorners = false) },
+            renderVerso = { renderer.renderVerso(school, student, classroomName, clipRoundedCorners = false) }
+        )
+    }
+
+    suspend fun generateClassroomPdf(
+        school: SchoolProfileEntity,
+        classroomName: String,
+        students: List<StudentEntity>
+    ): File {
+        val safeClass = sanitizeFilename(classroomName)
+        return generateCardsBatchPdfInternal(
+            headerPrefix = "${school.name} • Classe : $classroomName",
+            outFileName = "cartes_classe_${safeClass}.pdf",
+            totalCount = students.size,
+            renderRectoAt = { index -> renderer.renderRecto(school, students[index], classroomName, clipRoundedCorners = false) },
+            renderVersoAt = { index -> renderer.renderVerso(school, students[index], classroomName, clipRoundedCorners = false) }
+        )
+    }
+
+    suspend fun generateSingleStudentPngs(
+        school: SchoolProfileEntity,
+        student: StudentEntity,
+        classroomName: String
+    ): Pair<File, File> {
+        val safeMat = sanitizeFilename(student.matricule)
+        return generateSinglePngsInternal(
+            baseName = safeMat,
+            renderRecto = { renderer.renderRecto(school, student, classroomName, clipRoundedCorners = true) },
+            renderVerso = { renderer.renderVerso(school, student, classroomName, clipRoundedCorners = true) }
+        )
+    }
+
+    suspend fun generateClassroomPngZip(
+        school: SchoolProfileEntity,
+        classroomName: String,
+        students: List<StudentEntity>
+    ): File {
+        val safeClass = sanitizeFilename(classroomName)
+        return generatePngZipInternal(
+            zipFileName = "cartes_png_${safeClass}.zip",
+            totalCount = students.size,
+            entryPrefixAt = { index -> sanitizeFilename(students[index].matricule) },
+            renderRectoAt = { index -> renderer.renderRecto(school, students[index], classroomName, clipRoundedCorners = true) },
+            renderVersoAt = { index -> renderer.renderVerso(school, students[index], classroomName, clipRoundedCorners = true) }
+        )
+    }
+
+    // =========================================================================
+    // ENSEIGNANTS (CARTES PROFESSIONNELLES)
+    // =========================================================================
+
+    suspend fun generateSingleTeacherPdf(
+        school: SchoolProfileEntity,
+        teacher: TeacherEntity
+    ): File {
+        val safeMat = sanitizeFilename(teacher.matricule)
+        return generateSingleCardPdfInternal(
+            headerTitle = "${school.name} — ${teacher.lastName} ${teacher.firstName} (${teacher.role} • ${teacher.matricule})",
+            outFileName = "carte_pro_${safeMat}.pdf",
+            renderRecto = { renderer.renderTeacherRecto(school, teacher, clipRoundedCorners = false) },
+            renderVerso = { renderer.renderTeacherVerso(school, teacher, clipRoundedCorners = false) }
+        )
+    }
+
+    suspend fun generateAllTeachersPdf(
+        school: SchoolProfileEntity,
+        teachers: List<TeacherEntity>
+    ): File {
+        return generateCardsBatchPdfInternal(
+            headerPrefix = "${school.name} • Personnel & Enseignants",
+            outFileName = "cartes_enseignants.pdf",
+            totalCount = teachers.size,
+            renderRectoAt = { index -> renderer.renderTeacherRecto(school, teachers[index], clipRoundedCorners = false) },
+            renderVersoAt = { index -> renderer.renderTeacherVerso(school, teachers[index], clipRoundedCorners = false) }
+        )
+    }
+
+    suspend fun generateSingleTeacherPngs(
+        school: SchoolProfileEntity,
+        teacher: TeacherEntity
+    ): Pair<File, File> {
+        val safeMat = sanitizeFilename(teacher.matricule)
+        return generateSinglePngsInternal(
+            baseName = "pro_$safeMat",
+            renderRecto = { renderer.renderTeacherRecto(school, teacher, clipRoundedCorners = true) },
+            renderVerso = { renderer.renderTeacherVerso(school, teacher, clipRoundedCorners = true) }
+        )
+    }
+
+    suspend fun generateAllTeachersPngZip(
+        school: SchoolProfileEntity,
+        teachers: List<TeacherEntity>
+    ): File {
+        return generatePngZipInternal(
+            zipFileName = "cartes_png_enseignants.zip",
+            totalCount = teachers.size,
+            entryPrefixAt = { index -> "pro_${sanitizeFilename(teachers[index].matricule)}" },
+            renderRectoAt = { index -> renderer.renderTeacherRecto(school, teachers[index], clipRoundedCorners = true) },
+            renderVersoAt = { index -> renderer.renderTeacherVerso(school, teachers[index], clipRoundedCorners = true) }
+        )
+    }
+
+    // =========================================================================
+    // MOTEUR COMMUN D'EXPORT PDF & PNG
+    // =========================================================================
+
+    private suspend fun generateSingleCardPdfInternal(
+        headerTitle: String,
+        outFileName: String,
+        renderRecto: () -> Bitmap,
+        renderVerso: () -> Bitmap
     ): File = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, 1).create()
         val page = doc.startPage(pageInfo)
         val canvas = page.canvas
 
-        val recto = renderer.renderRecto(school, student, classroomName, clipRoundedCorners = false)
-        val verso = renderer.renderVerso(school, student, classroomName, clipRoundedCorners = false)
+        val recto = renderRecto()
+        val verso = renderVerso()
 
         val leftX = (A4_WIDTH_PT - CR80_WIDTH_PT) / 2f
         val rectoTop = 140f
@@ -72,12 +192,7 @@ class CardExportManager(
             textSize = 11f
             isFakeBoldText = true
         }
-        canvas.drawText(
-            "${school.name} — ${student.lastName} ${student.firstName} (${student.matricule})",
-            48f,
-            54f,
-            labelPaint
-        )
+        canvas.drawText(headerTitle, 48f, 54f, labelPaint)
         canvas.drawText("RECTO (85,6 × 54 mm)", leftX, rectoTop - 12f, labelPaint)
         drawCardWithCropMarks(canvas, recto, RectF(leftX, rectoTop, leftX + CR80_WIDTH_PT, rectoTop + CR80_HEIGHT_PT))
         recto.recycle()
@@ -88,27 +203,22 @@ class CardExportManager(
 
         doc.finishPage(page)
 
-        val safeMat = sanitizeFilename(student.matricule)
-        val outFile = File(exportsDir, "carte_${safeMat}.pdf")
+        val outFile = File(exportsDir, outFileName)
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
         outFile
     }
 
-    /**
-     * Génère un PDF A4 multi-cartes pour toute la classe :
-     * - 8 cartes CR80 par page A4 (2 colonnes × 4 lignes)
-     * - Traits de coupe sur chaque carte
-     * - Page(s) Recto suivie(s) de Page(s) Verso en miroir horizontal (col 0 ↔ col 1)
-     *   afin que l'impression recto-verso bord long aligne parfaitement chaque verso derrière son recto.
-     */
-    suspend fun generateClassroomPdf(
-        school: SchoolProfileEntity,
-        classroomName: String,
-        students: List<StudentEntity>
+    private suspend fun generateCardsBatchPdfInternal(
+        headerPrefix: String,
+        outFileName: String,
+        totalCount: Int,
+        renderRectoAt: (Int) -> Bitmap,
+        renderVersoAt: (Int) -> Bitmap
     ): File = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
-        val chunks = students.chunked(CARDS_PER_PAGE)
+        val indices = (0 until totalCount).toList()
+        val chunks = indices.chunked(CARDS_PER_PAGE)
 
         val totalGridW = COLS * CR80_WIDTH_PT + (COLS - 1) * GAP_X_PT
         val totalGridH = ROWS * CR80_HEIGHT_PT + (ROWS - 1) * GAP_Y_PT
@@ -121,22 +231,22 @@ class CardExportManager(
         }
 
         var pageNumber = 1
-        chunks.forEachIndexed { batchIdx, batch ->
+        chunks.forEachIndexed { batchIdx, batchIndices ->
             // 1) Page RECTO
             val rectoPageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageNumber++).create()
             val rectoPage = doc.startPage(rectoPageInfo)
             rectoPage.canvas.drawText(
-                "${school.name} • Classe : $classroomName • Planche ${batchIdx + 1}/${chunks.size} — RECTO",
+                "$headerPrefix • Planche ${batchIdx + 1}/${chunks.size} — RECTO",
                 marginX,
                 marginY - 18f,
                 headerPaint
             )
-            batch.forEachIndexed { index, student ->
-                val row = index / COLS
-                val col = index % COLS
+            batchIndices.forEachIndexed { slotIndex, itemIndex ->
+                val row = slotIndex / COLS
+                val col = slotIndex % COLS
                 val x = marginX + col * (CR80_WIDTH_PT + GAP_X_PT)
                 val y = marginY + row * (CR80_HEIGHT_PT + GAP_Y_PT)
-                val rectoBmp = renderer.renderRecto(school, student, classroomName, clipRoundedCorners = false)
+                val rectoBmp = renderRectoAt(itemIndex)
                 drawCardWithCropMarks(
                     rectoPage.canvas,
                     rectoBmp,
@@ -146,22 +256,22 @@ class CardExportManager(
             }
             doc.finishPage(rectoPage)
 
-            // 2) Page VERSO (alignée en miroir horizontal pour impression recto-verso)
+            // 2) Page VERSO (alignée en miroir horizontal pour impression recto-verso bord long)
             val versoPageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH_PT, A4_HEIGHT_PT, pageNumber++).create()
             val versoPage = doc.startPage(versoPageInfo)
             versoPage.canvas.drawText(
-                "${school.name} • Classe : $classroomName • Planche ${batchIdx + 1}/${chunks.size} — VERSO (aligné recto-verso)",
+                "$headerPrefix • Planche ${batchIdx + 1}/${chunks.size} — VERSO (aligné recto-verso)",
                 marginX,
                 marginY - 18f,
                 headerPaint
             )
-            batch.forEachIndexed { index, student ->
-                val row = index / COLS
-                val col = index % COLS
+            batchIndices.forEachIndexed { slotIndex, itemIndex ->
+                val row = slotIndex / COLS
+                val col = slotIndex % COLS
                 val mirroredCol = (COLS - 1) - col
                 val x = marginX + mirroredCol * (CR80_WIDTH_PT + GAP_X_PT)
                 val y = marginY + row * (CR80_HEIGHT_PT + GAP_Y_PT)
-                val versoBmp = renderer.renderVerso(school, student, classroomName, clipRoundedCorners = false)
+                val versoBmp = renderVersoAt(itemIndex)
                 drawCardWithCropMarks(
                     versoPage.canvas,
                     versoBmp,
@@ -172,27 +282,22 @@ class CardExportManager(
             doc.finishPage(versoPage)
         }
 
-        val safeClass = sanitizeFilename(classroomName)
-        val outFile = File(exportsDir, "cartes_classe_${safeClass}.pdf")
+        val outFile = File(exportsDir, outFileName)
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
         outFile
     }
 
-    /**
-     * Exporte le Recto et le Verso d'un élève en images PNG haute résolution (300 DPI).
-     */
-    suspend fun generateSingleStudentPngs(
-        school: SchoolProfileEntity,
-        student: StudentEntity,
-        classroomName: String
+    private suspend fun generateSinglePngsInternal(
+        baseName: String,
+        renderRecto: () -> Bitmap,
+        renderVerso: () -> Bitmap
     ): Pair<File, File> = withContext(Dispatchers.IO) {
-        val safeMat = sanitizeFilename(student.matricule)
-        val rectoFile = File(exportsDir, "${safeMat}_recto.png")
-        val versoFile = File(exportsDir, "${safeMat}_verso.png")
+        val rectoFile = File(exportsDir, "${baseName}_recto.png")
+        val versoFile = File(exportsDir, "${baseName}_verso.png")
 
-        val recto = renderer.renderRecto(school, student, classroomName, clipRoundedCorners = true)
-        val verso = renderer.renderVerso(school, student, classroomName, clipRoundedCorners = true)
+        val recto = renderRecto()
+        val verso = renderVerso()
 
         FileOutputStream(rectoFile).use { recto.compress(Bitmap.CompressFormat.PNG, 100, it) }
         recto.recycle()
@@ -201,28 +306,26 @@ class CardExportManager(
         rectoFile to versoFile
     }
 
-    /**
-     * Exporte toutes les cartes de la classe en PNG regroupées dans une archive ZIP propre.
-     */
-    suspend fun generateClassroomPngZip(
-        school: SchoolProfileEntity,
-        classroomName: String,
-        students: List<StudentEntity>
+    private suspend fun generatePngZipInternal(
+        zipFileName: String,
+        totalCount: Int,
+        entryPrefixAt: (Int) -> String,
+        renderRectoAt: (Int) -> Bitmap,
+        renderVersoAt: (Int) -> Bitmap
     ): File = withContext(Dispatchers.IO) {
-        val safeClass = sanitizeFilename(classroomName)
-        val zipFile = File(exportsDir, "cartes_png_${safeClass}.zip")
+        val zipFile = File(exportsDir, zipFileName)
         ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
-            students.forEach { student ->
-                val safeMat = sanitizeFilename(student.matricule)
-                val recto = renderer.renderRecto(school, student, classroomName, clipRoundedCorners = true)
-                val verso = renderer.renderVerso(school, student, classroomName, clipRoundedCorners = true)
+            for (index in 0 until totalCount) {
+                val prefix = entryPrefixAt(index)
+                val recto = renderRectoAt(index)
+                val verso = renderVersoAt(index)
 
-                zos.putNextEntry(ZipEntry("${safeMat}_recto.png"))
+                zos.putNextEntry(ZipEntry("${prefix}_recto.png"))
                 recto.compress(Bitmap.CompressFormat.PNG, 100, zos)
                 zos.closeEntry()
                 recto.recycle()
 
-                zos.putNextEntry(ZipEntry("${safeMat}_verso.png"))
+                zos.putNextEntry(ZipEntry("${prefix}_verso.png"))
                 verso.compress(Bitmap.CompressFormat.PNG, 100, zos)
                 zos.closeEntry()
                 verso.recycle()

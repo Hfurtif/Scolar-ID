@@ -5,7 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.data.model.ExistingStudentAction
 import com.example.data.model.ImportCandidate
+import com.example.data.model.ImportTargetMode
 import com.example.data.model.StudentEntity
+import com.example.data.model.TeacherEntity
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
@@ -28,7 +30,7 @@ import java.util.zip.ZipInputStream
 import kotlin.math.floor
 
 /**
- * Parseur multi-formats (PDF, Excel .xlsx, CSV) pour l'import collectif des listes d'élèves.
+ * Parseur multi-formats (PDF, Excel .xlsx, CSV) pour l'import collectif des listes d'élèves et d'enseignants.
  */
 class StudentImportParser(private val context: Context) {
 
@@ -49,10 +51,17 @@ class StudentImportParser(private val context: Context) {
         }
     }
 
+    private data class ExistingIdentityEntry(
+        val id: String,
+        val matricule: String
+    )
+
     suspend fun parseUri(
         uri: Uri,
         existingSchoolMatricules: Set<String>,
-        existingStudents: List<StudentEntity> = emptyList()
+        existingStudents: List<StudentEntity> = emptyList(),
+        targetMode: ImportTargetMode = ImportTargetMode.STUDENT,
+        existingTeachers: List<TeacherEntity> = emptyList()
     ): Result<List<ImportCandidate>> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = queryDisplayName(uri).lowercase(Locale.ROOT)
@@ -85,25 +94,44 @@ class StudentImportParser(private val context: Context) {
                 }
             }
 
-            val candidates = mapRowsToCandidates(rows)
+            val candidates = mapRowsToCandidates(rows, targetMode)
             if (candidates.isEmpty()) {
-                error("Aucune ligne d'élève exploitable n'a été trouvée dans ce fichier. Vérifiez que le document contient bien du texte (et non une image scannée) avec les colonnes : Nom / Nom et Prénoms, Date et lieu de naissance, Matricule, Contact.")
+                val targetLabel = if (targetMode == ImportTargetMode.TEACHER) "d'enseignant" else "d'élève"
+                val columnsHint = if (targetMode == ImportTargetMode.TEACHER) {
+                    "Nom / Nom et Prénoms, Date et lieu de naissance, Fonction, Matière(s), Matricule, Téléphone"
+                } else {
+                    "Nom / Nom et Prénoms, Date et lieu de naissance, Matricule, Contact"
+                }
+                error("Aucune ligne $targetLabel exploitable n'a été trouvée dans ce fichier. Vérifiez que le document contient bien du texte (et non une image scannée) avec les colonnes : $columnsHint.")
             }
-            revalidateCandidates(candidates, existingSchoolMatricules, existingStudents)
+            revalidateCandidates(
+                candidates = candidates,
+                existingSchoolMatricules = existingSchoolMatricules,
+                existingStudents = existingStudents,
+                targetMode = targetMode,
+                existingTeachers = existingTeachers
+            )
         }
     }
 
     fun revalidateCandidates(
         candidates: List<ImportCandidate>,
         existingSchoolMatricules: Set<String>,
-        existingStudents: List<StudentEntity> = emptyList()
+        existingStudents: List<StudentEntity> = emptyList(),
+        targetMode: ImportTargetMode = ImportTargetMode.STUDENT,
+        existingTeachers: List<TeacherEntity> = emptyList()
     ): List<ImportCandidate> {
-        val byIdentity = existingStudents
-            .mapNotNull { st ->
+        val byIdentity: Map<String, ExistingIdentityEntry> = if (targetMode == ImportTargetMode.TEACHER) {
+            existingTeachers.mapNotNull { t ->
+                val key = identityKey(t.lastName, t.firstName, t.birthDateAndPlace)
+                if (key != null) key to ExistingIdentityEntry(t.id, t.matricule) else null
+            }.toMap()
+        } else {
+            existingStudents.mapNotNull { st ->
                 val key = identityKey(st.lastName, st.firstName, st.birthDateAndPlace)
-                if (key != null) key to st else null
-            }
-            .toMap()
+                if (key != null) key to ExistingIdentityEntry(st.id, st.matricule) else null
+            }.toMap()
+        }
 
         val counts = candidates
             .map { it.matricule.trim().uppercase(Locale.ROOT) }
@@ -125,6 +153,7 @@ class StudentImportParser(private val context: Context) {
                 (matchedExisting == null || matchesDifferentMatricule)
 
             item.copy(
+                targetMode = targetMode,
                 isDuplicateInBatch = dupBatch,
                 isDuplicateInSchool = dupSchool,
                 existingStudentId = matchedExisting?.id,
@@ -422,7 +451,6 @@ class StudentImportParser(private val context: Context) {
     private fun excelSerialToDateString(serial: Double): String? {
         val wholeDays = floor(serial).toInt()
         if (wholeDays !in 1..100000) return null
-        // Système 1900 Excel : 1 = 01/01/1900, avec bug année bissextile 1900 (jour 60 = 29/02/1900 inexistant)
         val adjustedDays = if (wholeDays > 59) wholeDays - 1 else wholeDays
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             clear()
@@ -464,7 +492,10 @@ class StudentImportParser(private val context: Context) {
         return (col - 1).coerceAtLeast(0)
     }
 
-    private fun mapRowsToCandidates(rows: List<List<String>>): List<ImportCandidate> {
+    private fun mapRowsToCandidates(
+        rows: List<List<String>>,
+        targetMode: ImportTargetMode
+    ): List<ImportCandidate> {
         if (rows.isEmpty()) return emptyList()
 
         var headerRowIndex = -1
@@ -476,15 +507,21 @@ class StudentImportParser(private val context: Context) {
         var colBirthPlace = -1
         var colMatricule = -1
         var colParentContact = -1
+        var colRole = -1
+        var colSubjects = -1
+        var colStartDate = -1
 
         for (i in 0 until minOf(3, rows.size)) {
             val row = rows[i]
             val normalized = row.map { normalizeHeader(it) }
-            val hasNameHeader = normalized.any { it.contains("nom") || it.contains("eleve") }
+            val hasNameHeader = normalized.any {
+                it.contains("nom") || it.contains("eleve") || it.contains("enseignant") || it.contains("personnel")
+            }
             val hasOtherHeader = normalized.any {
                 it.contains("prenom") || it.contains("matricule") || it.contains("naissance") ||
                     it.contains("parent") || it.contains("contact") || it.contains("tel") ||
-                    it.contains("nom complet")
+                    it.contains("nom complet") || it.contains("fonction") || it.contains("poste") ||
+                    it.contains("matiere") || it.contains("discipline") || it.contains("debut")
             }
             if (hasNameHeader && (hasOtherHeader || normalized.count { it.isNotBlank() } >= 2)) {
                 headerRowIndex = i
@@ -498,6 +535,10 @@ class StudentImportParser(private val context: Context) {
                         h.contains("date") && h.contains("naiss") -> colBirthDate = idx
                         h.contains("lieu") && h.contains("naiss") -> colBirthPlace = idx
                         h.contains("naissance") -> colBirthCombined = idx
+                        h.contains("fonction") || h.contains("poste") || h.contains("grade") || h.contains("qualite") -> colRole = idx
+                        h.contains("matiere") || h.contains("discipline") || h.contains("specialite") || h.contains("enseignement") -> colSubjects = idx
+                        (h.contains("debut") || h.contains("embauche") || h.contains("service") || h.contains("anciennete")) &&
+                            !h.contains("naiss") -> colStartDate = idx
                         h.contains("matricule") || h == "id" || h.contains("numero") || h == "n" -> colMatricule = idx
                         h.contains("parent") || h.contains("contact") || h.contains("tel") || h.contains("phone") -> colParentContact = idx
                     }
@@ -505,9 +546,7 @@ class StudentImportParser(private val context: Context) {
                 if (colLastName == -1 && colFullName == -1) {
                     colLastName = normalized.indexOfFirst { it.contains("nom") && !it.contains("prenom") }
                 }
-                // Si une colonne "Nom et Prénoms" existe ET aucune colonne séparée Prénom n'est trouvée
                 if (colFullName >= 0 && colFirstName >= 0 && colLastName == -1) {
-                    // Cas où un seul libellé contient les deux mots
                     if (colFullName == colFirstName) colFirstName = -1
                 }
                 break
@@ -524,6 +563,9 @@ class StudentImportParser(private val context: Context) {
             val birth: String
             val matricule: String
             val contact: String
+            var role = ""
+            var subjects = ""
+            var startDate = ""
 
             if (headerRowIndex >= 0) {
                 if (colFullName >= 0 && (colLastName == -1 || colFirstName == -1)) {
@@ -550,17 +592,33 @@ class StudentImportParser(private val context: Context) {
                 }
                 matricule = cleaned.getOrElse(colMatricule) { "" }
                 contact = maybeNormalizePhoneCell(cleaned.getOrElse(colParentContact) { "" })
+                if (targetMode == ImportTargetMode.TEACHER) {
+                    role = cleaned.getOrElse(colRole) { "" }
+                    subjects = cleaned.getOrElse(colSubjects) { "" }
+                    startDate = maybeConvertBirthSerial(cleaned.getOrElse(colStartDate) { "" })
+                }
             } else {
                 val effective = if (cleaned.size >= 5 && cleaned.first().all { it.isDigit() } && cleaned.first().length <= 4) {
                     cleaned.drop(1)
                 } else {
                     cleaned
                 }
-                lastName = effective.getOrElse(0) { "" }
-                firstName = effective.getOrElse(1) { "" }
-                birth = maybeConvertBirthSerial(effective.getOrElse(2) { "" })
-                matricule = effective.getOrElse(3) { "" }
-                contact = maybeNormalizePhoneCell(effective.getOrElse(4) { "" })
+                if (targetMode == ImportTargetMode.TEACHER) {
+                    lastName = effective.getOrElse(0) { "" }
+                    firstName = effective.getOrElse(1) { "" }
+                    birth = maybeConvertBirthSerial(effective.getOrElse(2) { "" })
+                    role = effective.getOrElse(3) { "" }
+                    subjects = effective.getOrElse(4) { "" }
+                    matricule = effective.getOrElse(5) { "" }
+                    contact = maybeNormalizePhoneCell(effective.getOrElse(6) { "" })
+                    startDate = maybeConvertBirthSerial(effective.getOrElse(7) { "" })
+                } else {
+                    lastName = effective.getOrElse(0) { "" }
+                    firstName = effective.getOrElse(1) { "" }
+                    birth = maybeConvertBirthSerial(effective.getOrElse(2) { "" })
+                    matricule = effective.getOrElse(3) { "" }
+                    contact = maybeNormalizePhoneCell(effective.getOrElse(4) { "" })
+                }
             }
 
             if (lastName.isBlank() && firstName.isBlank() && matricule.isBlank()) {
@@ -573,7 +631,11 @@ class StudentImportParser(private val context: Context) {
                 firstName = firstName,
                 birthDateAndPlace = birth,
                 matricule = matricule,
-                parentContact = contact
+                parentContact = contact,
+                role = role,
+                subjects = subjects,
+                startDate = startDate,
+                targetMode = targetMode
             )
         }
     }
@@ -583,6 +645,8 @@ class StudentImportParser(private val context: Context) {
             h.contains("nom complet") ||
             h == "eleve" ||
             h == "eleves" ||
+            h == "enseignant" ||
+            h == "enseignants" ||
             h == "nom et prenoms" ||
             h == "noms et prenoms"
     }
@@ -597,7 +661,6 @@ class StudentImportParser(private val context: Context) {
         val tokens = trimmed.split(' ').filter { it.isNotBlank() }
         if (tokens.size == 1) return tokens[0] to ""
 
-        // Si les premiers mots sont en MAJUSCULES suivis de mots en minuscules/mixtes (ex. "KOUASSI N'GUESSAN Jean Paul")
         val leadingUpper = mutableListOf<String>()
         var idx = 0
         while (idx < tokens.size && isAllUpperWord(tokens[idx])) {
@@ -608,7 +671,6 @@ class StudentImportParser(private val context: Context) {
             return leadingUpper.joinToString(" ") to tokens.drop(idx).joinToString(" ")
         }
 
-        // Sinon : premier mot = NOM, reste = PRÉNOM(S)
         return tokens.first() to tokens.drop(1).joinToString(" ")
     }
 

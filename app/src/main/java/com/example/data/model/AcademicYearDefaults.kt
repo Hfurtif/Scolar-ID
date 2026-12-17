@@ -4,7 +4,7 @@ import java.util.Calendar
 
 /**
  * Calcule dynamiquement l'année scolaire en cours (ex. 2026-2027)
- * et le préfixe de matricule associé (ex. EL-2026-) à partir de la date système.
+ * et les préfixes de matricule associés (élèves / enseignants) à partir de la date système.
  */
 object AcademicYearDefaults {
 
@@ -22,5 +22,10 @@ object AcademicYearDefaults {
     fun defaultMatriculePrefix(calendar: Calendar = Calendar.getInstance()): String {
         val startYear = currentStartYear(calendar)
         return "EL-$startYear-"
+    }
+
+    fun defaultTeacherMatriculePrefix(calendar: Calendar = Calendar.getInstance()): String {
+        val startYear = currentStartYear(calendar)
+        return "ENS-$startYear-"
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +72,7 @@ fun DashboardScreen(
     onSyncClick: () -> Unit,
     onAddStudentClick: (String?) -> Unit,
     onOpenClassesTab: () -> Unit,
+    onOpenTeachersTab: () -> Unit,
     onOpenClassCards: (String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -293,6 +295,62 @@ fun DashboardScreen(
                         Icon(Icons.Default.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Cartes par classe")
+                    }
+                }
+            }
+
+            // Résumé Personnel & Enseignants
+            item {
+                val stats = state.stats
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenTeachersTab() }
+                        .testTag("dashboard_teachers_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.School,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Personnel & Enseignants (${stats.totalTeachers})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${stats.completeTeacherCardsCount} carte(s) pro prête(s)" +
+                                    if (stats.incompleteTeacherCardsCount > 0) " • ${stats.incompleteTeacherCardsCount} incomplète(s)" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (stats.incompleteTeacherCardsCount > 0) StatusWarning else StatusSuccess
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Ouvrir la section Enseignants",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }

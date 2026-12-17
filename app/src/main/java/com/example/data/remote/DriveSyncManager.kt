@@ -272,7 +272,10 @@ class DriveSyncManager(
 
                     val shouldRestoreFromDrive = localProfile == null ||
                         (!localProfile.isSetupComplete &&
-                            (remoteBackup.profile.isSetupComplete || remoteBackup.classrooms.isNotEmpty() || remoteBackup.students.isNotEmpty())) ||
+                            (remoteBackup.profile.isSetupComplete ||
+                                remoteBackup.classrooms.isNotEmpty() ||
+                                remoteBackup.students.isNotEmpty() ||
+                                remoteBackup.teachers.isNotEmpty())) ||
                         (isInitialLoginRestore && !hasLocalChanges && remoteBackup.updatedAt >= localProfile.updatedAt)
 
                     if (shouldRestoreFromDrive) {
@@ -320,6 +323,7 @@ class DriveSyncManager(
                 val latestProfile = dao.getSchoolProfile(schoolId) ?: workingProfile
                 val classrooms = dao.getClassrooms(schoolId)
                 val students = dao.getStudentsBySchool(schoolId)
+                val teachers = dao.getTeachersBySchool(schoolId)
                 val studentsByClass = students.groupBy { it.classroomId }
 
                 for (classroom in classrooms) {
@@ -343,14 +347,30 @@ class DriveSyncManager(
                     }
                 }
 
+                // Générer/mettre à jour enseignants.json dans `Enseignants`
+                val teachersJson = SchoolJsonSerializer.serializeTeachersSnapshot(
+                    schoolName = latestProfile.name,
+                    academicYear = latestProfile.academicYear,
+                    teachers = teachers
+                )
+                driveClient.upsertJsonFile(
+                    accessToken = accessToken,
+                    existingFileId = null,
+                    parentFolderId = hierarchy.teachersFolderId,
+                    fileName = SchoolJsonSerializer.TEACHERS_SNAPSHOT_FILE_NAME,
+                    jsonContent = teachersJson
+                )
+
                 // 6) Mettre à jour le fichier JSON principal `scolarid_donnees.json` dans `Cartes scolaires`
                 val refreshedClasses = dao.getClassrooms(schoolId)
                 val refreshedStudents = dao.getStudentsBySchool(schoolId)
+                val refreshedTeachers = dao.getTeachersBySchool(schoolId)
                 val syncTimestamp = System.currentTimeMillis()
                 val masterJson = SchoolJsonSerializer.serializeSchoolBackup(
                     profile = latestProfile,
                     classrooms = refreshedClasses,
                     students = refreshedStudents,
+                    teachers = refreshedTeachers,
                     updatedAt = syncTimestamp
                 )
                 val masterFileId = driveClient.upsertJsonFile(
@@ -463,8 +483,15 @@ class DriveSyncManager(
                         dao.updateStudent(student.copy(drivePhotoFileId = uploadedId))
                     }
                 }
+                PendingUploadTypes.TEACHER_PHOTO -> {
+                    dao.getTeacherById(schoolId, item.entityId)?.let { teacher ->
+                        dao.updateTeacher(teacher.copy(drivePhotoFileId = uploadedId))
+                    }
+                }
                 PendingUploadTypes.CLASS_IMPORT_LIST,
-                PendingUploadTypes.CARD_PDF -> {
+                PendingUploadTypes.CARD_PDF,
+                PendingUploadTypes.TEACHER_IMPORT_LIST,
+                PendingUploadTypes.TEACHER_PDF -> {
                     if (item.localFilePath.contains("/drive_queue/")) {
                         mediaStorage.deleteFileIfOwned(item.localFilePath)
                     }
@@ -522,6 +549,24 @@ class DriveSyncManager(
             }
         }
 
+        val restoredTeachers = backup.teachers.map { teacher ->
+            val photoId = teacher.drivePhotoFileId
+            if (!photoId.isNullOrBlank()) {
+                val safeMat = sanitizeFileComponent(teacher.matricule)
+                val photoDest = mediaStorage.getSchoolMediaFile(schoolId, "teachers", "ens_${safeMat}_drive.jpg")
+                val downloaded = runCatching {
+                    driveClient.downloadToFile(accessToken, photoId, photoDest)
+                }.getOrDefault(false)
+                if (downloaded) {
+                    teacher.copy(photoPath = photoDest.absolutePath)
+                } else {
+                    teacher
+                }
+            } else {
+                teacher
+            }
+        }
+
         val now = System.currentTimeMillis()
         dao.replaceSchoolDataFromCloud(
             profile = restoredProfile.copy(
@@ -530,7 +575,8 @@ class DriveSyncManager(
                 lastRemoteUpdatedAt = backup.updatedAt
             ),
             classrooms = backup.classrooms,
-            students = restoredStudents
+            students = restoredStudents,
+            teachers = restoredTeachers
         )
     }
 
@@ -545,4 +591,7 @@ object PendingUploadTypes {
     const val STUDENT_PHOTO = "STUDENT_PHOTO"
     const val CLASS_IMPORT_LIST = "CLASS_IMPORT_LIST"
     const val CARD_PDF = "CARD_PDF"
+    const val TEACHER_PHOTO = "TEACHER_PHOTO"
+    const val TEACHER_IMPORT_LIST = "TEACHER_IMPORT_LIST"
+    const val TEACHER_PDF = "TEACHER_PDF"
 }

@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Class
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
@@ -70,15 +72,24 @@ import com.example.ui.screens.students.BatchImportScreen
 import com.example.ui.screens.students.BatchImportViewModel
 import com.example.ui.screens.students.StudentFormScreen
 import com.example.ui.screens.students.StudentFormViewModel
+import com.example.ui.screens.teachers.TeacherBatchImportScreen
+import com.example.ui.screens.teachers.TeacherBatchImportViewModel
+import com.example.ui.screens.teachers.TeacherFormScreen
+import com.example.ui.screens.teachers.TeacherFormViewModel
+import com.example.ui.screens.teachers.TeachersScreen
+import com.example.ui.screens.teachers.TeachersViewModel
 import kotlinx.coroutines.launch
 
 object AppRoutes {
     const val DASHBOARD = "dashboard"
     const val CLASSES = "classes"
+    const val TEACHERS = "teachers"
     const val SETTINGS = "settings"
     const val CLASS_CARDS = "class_cards/{classroomId}"
     const val STUDENT_FORM = "student_form?classroomId={classroomId}&studentId={studentId}"
     const val BATCH_IMPORT = "batch_import/{classroomId}"
+    const val TEACHER_FORM = "teacher_form?teacherId={teacherId}"
+    const val TEACHER_BATCH_IMPORT = "teacher_batch_import"
 
     fun classCards(classroomId: String): String = "class_cards/${Uri.encode(classroomId)}"
     fun studentForm(classroomId: String? = null, studentId: String? = null): String {
@@ -87,6 +98,8 @@ object AppRoutes {
         return "student_form?classroomId=$c&studentId=$s"
     }
     fun batchImport(classroomId: String): String = "batch_import/${Uri.encode(classroomId)}"
+    fun teacherForm(teacherId: String? = null): String =
+        "teacher_form?teacherId=${Uri.encode(teacherId.orEmpty())}"
 }
 
 private data class TopLevelDestination(
@@ -99,6 +112,7 @@ private data class TopLevelDestination(
 private val topLevelDestinations = listOf(
     TopLevelDestination(AppRoutes.DASHBOARD, "Accueil", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     TopLevelDestination(AppRoutes.CLASSES, "Classes", Icons.Filled.Class, Icons.Outlined.Class),
+    TopLevelDestination(AppRoutes.TEACHERS, "Enseignants", Icons.Filled.Badge, Icons.Outlined.Badge),
     TopLevelDestination(AppRoutes.SETTINGS, "Paramètres", Icons.Filled.Settings, Icons.Outlined.Settings)
 )
 
@@ -354,6 +368,13 @@ private fun AuthenticatedMainShell(
                                     restoreState = true
                                 }
                             },
+                            onOpenTeachersTab = {
+                                navController.navigate(AppRoutes.TEACHERS) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
                             onOpenClassCards = { classId ->
                                 navController.navigate(AppRoutes.classCards(classId))
                             }
@@ -492,6 +513,86 @@ private fun AuthenticatedMainShell(
                             }
                         )
                         BatchImportScreen(
+                            viewModel = vm,
+                            onNavigateBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(AppRoutes.TEACHERS) {
+                        val vm: TeachersViewModel = viewModel(
+                            key = "teachers_$schoolId",
+                            factory = viewModelFactory {
+                                initializer {
+                                    TeachersViewModel(
+                                        repository = container.repository,
+                                        cardRenderer = container.cardRenderer,
+                                        cardExportManager = container.cardExportManager,
+                                        parser = container.studentImportParser,
+                                        schoolId = schoolId
+                                    )
+                                }
+                            }
+                        )
+                        TeachersScreen(
+                            viewModel = vm,
+                            syncState = syncState,
+                            onSyncClick = onSyncClick,
+                            onAddTeacherClick = {
+                                navController.navigate(AppRoutes.teacherForm())
+                            },
+                            onEditTeacherClick = { teacherId ->
+                                navController.navigate(AppRoutes.teacherForm(teacherId))
+                            },
+                            onImportListClick = {
+                                navController.navigate(AppRoutes.TEACHER_BATCH_IMPORT)
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.TEACHER_FORM,
+                        arguments = listOf(
+                            navArgument("teacherId") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            }
+                        )
+                    ) { entry ->
+                        val teacherArg = entry.arguments?.getString("teacherId")?.takeIf { it.isNotBlank() }
+                        val vm: TeacherFormViewModel = viewModel(
+                            key = "teacher_form_${schoolId}_${teacherArg}",
+                            factory = viewModelFactory {
+                                initializer {
+                                    TeacherFormViewModel(
+                                        repository = container.repository,
+                                        cardRenderer = container.cardRenderer,
+                                        cardExportManager = container.cardExportManager,
+                                        schoolId = schoolId,
+                                        editingTeacherId = teacherArg
+                                    )
+                                }
+                            }
+                        )
+                        TeacherFormScreen(
+                            viewModel = vm,
+                            onNavigateBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(AppRoutes.TEACHER_BATCH_IMPORT) {
+                        val vm: TeacherBatchImportViewModel = viewModel(
+                            key = "teacher_batch_import_$schoolId",
+                            factory = viewModelFactory {
+                                initializer {
+                                    TeacherBatchImportViewModel(
+                                        repository = container.repository,
+                                        parser = container.studentImportParser,
+                                        schoolId = schoolId
+                                    )
+                                }
+                            }
+                        )
+                        TeacherBatchImportScreen(
                             viewModel = vm,
                             onNavigateBack = { navController.popBackStack() }
                         )
