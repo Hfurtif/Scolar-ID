@@ -27,10 +27,19 @@ jobs:
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
-          if [ -z "$GOOGLE_WEB_CLIENT_ID" ]; then
+          TRIMMED_ID="$(printf '%s' "$GOOGLE_WEB_CLIENT_ID" | tr -d '[:space:]')"
+          if [ -z "$TRIMMED_ID" ]; then
             echo "::warning::Le secret GOOGLE_WEB_CLIENT_ID est vide ; la connexion Google nécessitera un secret valide."
+            printf 'GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID\n' > .env
+          else
+            printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$TRIMMED_ID" > .env
           fi
-          printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$GOOGLE_WEB_CLIENT_ID" > .env
+
+      - name: Accepter les licences Android SDK
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
 
       - name: Générer debug.keystore requis par app/build.gradle.kts
         run: |
