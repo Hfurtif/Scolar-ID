@@ -41,9 +41,12 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
-      - name: Générer debug.keystore requis par app/build.gradle.kts
+      - name: Utiliser ou générer debug.keystore requis par app/build.gradle.kts
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -f debug.keystore ]; then
+            echo "Utilisation du fichier debug.keystore présent à la racine du dépôt."
+          else
+            echo "::warning::Aucun fichier debug.keystore trouvé à la racine du dépôt ; génération d'une clé temporaire."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
