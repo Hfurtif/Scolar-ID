@@ -7,24 +7,37 @@ Application Android (Kotlin / Jetpack Compose) de gestion des établissements sc
 ## Compiler et télécharger l'APK via GitHub Actions
 
 Le dépôt inclut deux workflows GitHub Actions :
-- **`Générer la clé de signature`** (`.github/workflows/generate-keystore.yml`) : génère une clé de signature persistante `debug.keystore` et affiche ses empreintes **SHA-1** et **SHA-256**.
-- **`Build ScolarID Debug APK`** (`.github/workflows/build-apk.yml`) : compile automatiquement l'APK Debug à chaque `push` sur `main` ou lors d'un lancement manuel.
+- **`Générer la clé de signature`** (`.github/workflows/generate-keystore.yml`) : génère une clé de signature `debug.keystore` et affiche ses empreintes **SHA-1** et **SHA-256**.
+- **`Build ScolarID Debug APK`** (`.github/workflows/build-apk.yml`) : compile automatiquement l'APK Debug à chaque `push` sur `main` ou lors d'un lancement manuel, et affiche l'empreinte **SHA-1** utilisée dans le résumé de l'exécution.
 
 ---
 
-### 1. Générer la clé de signature (`debug.keystore`) et récupérer le SHA-1 / SHA-256
+### 1. Fixer la clé de signature (`DEBUG_KEYSTORE_BASE64`) pour conserver la même SHA-1
 
-> Faire cette étape **une seule fois** permet à toutes vos compilations GitHub Actions d'utiliser la même signature APK et garantit que la connexion Google Sign-In fonctionne durablement.
+À défaut de clé fixe, le workflow génère une clé temporaire à chaque build et la **SHA-1 change à chaque fois**, ce qui fait échouer la connexion Google Sign-In.
 
-1. Ouvrez l'onglet **Actions** de votre dépôt GitHub.
-2. Sélectionnez le workflow **Générer la clé de signature** dans la colonne de gauche.
-3. Cliquez sur **Run workflow** → **Run workflow**.
-4. Une fois l'exécution terminée, cliquez dessus pour ouvrir le résumé :
-   - Les empreintes **SHA-1** et **SHA-256** s'affichent directement dans le résumé de l'exécution.
-   - Copiez l'empreinte **SHA-1** (et si besoin **SHA-256**) pour votre identifiant client OAuth 2.0 **Android** dans Google Cloud Console (nom du package : `com.aistudio.scolarid.mkrtxv`).
-5. Descendez dans la section **Artifacts**, téléchargez **`ScolarID-debug-keystore`**, puis décompressez l'archive pour obtenir le fichier `debug.keystore`.
-6. Ajoutez et validez (`commit` + `push`) ce fichier `debug.keystore` à la **racine du dépôt GitHub** (`.gitignore` autorise désormais son suivi).
-   - Lors des prochains builds, le workflow `Build ScolarID Debug APK` détectera et utilisera automatiquement ce `debug.keystore`.
+#### Option A — Depuis un téléphone (recommandé si vous n'avez pas d'ordinateur)
+1. Ouvrez votre dépôt sur **GitHub** → onglet **Actions** → workflow **Générer la clé de signature** → **Run workflow**.
+2. À la fin du workflow, ouvrez l'exécution, notez la **SHA-1** affichée dans le résumé, puis téléchargez l'artefact **`ScolarID-debug-keystore`** et décompressez le `.zip` pour récupérer `debug.keystore`.
+3. Convertissez `debug.keystore` en une seule ligne Base64 :
+   - Avec **Termux** sur Android :
+     ```bash
+     base64 -w0 ~/storage/downloads/debug.keystore
+     ```
+   - Ou depuis une application Android de conversion Base64 (importez le fichier `debug.keystore` et copiez la chaîne Base64 générée, sans retours à la ligne).
+4. Créez le secret sur GitHub :
+   - Allez dans **Settings** (Paramètres) → **Secrets and variables** → **Actions** → **New repository secret**.
+   - **Name** : `DEBUG_KEYSTORE_BASE64`
+   - **Secret** : collez le texte Base64 complet de `debug.keystore`.
+   - Cliquez sur **Add secret**.
+
+#### Option B — En ligne de commande (Linux / macOS / Git Bash)
+```bash
+base64 -w0 debug.keystore
+```
+*(Sur macOS : `base64 -i debug.keystore | tr -d '\n'`)*
+
+Copiez la chaîne affichée et enregistrez-la dans le secret GitHub **`DEBUG_KEYSTORE_BASE64`** (ou placez directement le fichier `debug.keystore` à la racine du dépôt).
 
 ---
 
@@ -38,15 +51,26 @@ Le dépôt inclut deux workflows GitHub Actions :
    - **Secret** : votre identifiant client OAuth 2.0 de type **Application Web** créé dans Google Cloud Console (ex. `1234567890-abcdef.apps.googleusercontent.com`).
 5. Cliquez sur **Add secret**.
 
-> **Note Google Cloud Console :** pensez également à activer l'**API Google Drive** et à ajouter l'empreinte **SHA-1** récupérée à l'étape 1 dans votre identifiant OAuth **Android**.
+> Tant que ce secret n'est pas configuré, le workflow compile l'APK avec un avertissement, mais la connexion Google ne fonctionnera pas dans l'application.
 
 ---
 
-### 3. Lancer le build et télécharger l'APK
+### 3. Copier l'empreinte SHA-1 dans Google Cloud Console
+
+1. Après exécution de **`Build ScolarID Debug APK`** (ou **`Générer la clé de signature`**), ouvrez l'exécution dans l'onglet **Actions** et copiez la valeur **SHA-1** affichée dans le résumé (**Summary**).
+2. Ouvrez [Google Cloud Console](https://console.cloud.google.com/) → **API et services** → **Identifiants**.
+3. Ouvrez (ou créez) votre **ID client OAuth 2.0** de type **Android** :
+   - **Nom du package** : `com.aistudio.scolarid.mkrtxv`
+   - **Empreinte du certificat SHA-1** : collez la **SHA-1** copiée depuis le résumé GitHub Actions.
+4. Enregistrez les modifications et vérifiez que l'**API Google Drive** est bien activée dans **Bibliothèque**.
+
+---
+
+### 4. Lancer le build et télécharger l'APK
 
 1. Ouvrez l'onglet **Actions** de votre dépôt GitHub.
 2. Sélectionnez le workflow **Build ScolarID Debug APK** dans la colonne de gauche.
 3. Un build démarre automatiquement après chaque `push` sur `main`, ou vous pouvez cliquer sur **Run workflow** → **Run workflow** pour le déclencher manuellement.
-4. Une fois le workflow terminé avec succès (coche verte), cliquez sur l'exécution correspondante.
-5. Descendez jusqu'à la section **Artifacts** en bas de la page et cliquez sur **`ScolarID-debug-apk`** pour télécharger l'archive `.zip` contenant le fichier `.apk`.
+4. Une fois le workflow terminé avec succès (coche verte), ouvrez l'exécution.
+5. Descendez jusqu'à la section **Artifacts** et cliquez sur **`ScolarID-debug-apk`** pour télécharger l'archive `.zip` contenant le fichier `.apk`.
 6. Décompressez l'archive et installez l'APK sur votre téléphone Android.

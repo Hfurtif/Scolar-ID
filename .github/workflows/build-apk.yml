@@ -12,16 +12,18 @@ jobs:
 
     steps:
       - name: Récupérer le code source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Installer Java 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Configurer Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
       - name: Créer le fichier .env depuis les secrets GitHub
         env:
@@ -31,6 +33,18 @@ jobs:
           if [ -z "$TRIMMED_ID" ]; then
             echo "::warning::Le secret GOOGLE_WEB_CLIENT_ID est vide ; la connexion Google nécessitera un secret valide."
             printf 'GOOGLE_WEB_CLIENT_ID=YOUR_GOOGLE_WEB_CLIENT_ID\n' > .env
+            {
+              echo "### Secret \`GOOGLE_WEB_CLIENT_ID\` non configuré"
+              echo ""
+              echo "Le secret \`GOOGLE_WEB_CLIENT_ID\` est vide : l'APK a été compilé avec un identifiant factice, donc la connexion Google ne fonctionnera pas tant qu'il ne sera pas ajouté."
+              echo ""
+              echo "**Comment créer le secret \`GOOGLE_WEB_CLIENT_ID\` :**"
+              echo "1. Ouvrez votre dépôt GitHub → **Settings** → **Secrets and variables** → **Actions**."
+              echo "2. Cliquez sur **New repository secret**."
+              echo "3. Nom : \`GOOGLE_WEB_CLIENT_ID\` — Valeur : votre ID client OAuth 2.0 **Application Web** (Google Cloud Console)."
+              echo "4. Cliquez sur **Add secret**, puis relancez ce workflow."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             printf 'GOOGLE_WEB_CLIENT_ID=%s\n' "$TRIMMED_ID" > .env
           fi
@@ -41,12 +55,22 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
 
-      - name: Utiliser ou générer debug.keystore requis par app/build.gradle.kts
+      - name: Configurer la clé de signature (debug.keystore)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore ]; then
+          CLEAN_KEYSTORE_B64="$(printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]')"
+          KEYSTORE_SOURCE="temporary"
+
+          if [ -n "$CLEAN_KEYSTORE_B64" ]; then
+            printf '%s' "$CLEAN_KEYSTORE_B64" | base64 -d > debug.keystore
+            KEYSTORE_SOURCE="secret"
+            echo "Clé de signature décodée depuis le secret DEBUG_KEYSTORE_BASE64."
+          elif [ -f debug.keystore ]; then
+            KEYSTORE_SOURCE="repo"
             echo "Utilisation du fichier debug.keystore présent à la racine du dépôt."
           else
-            echo "::warning::Aucun fichier debug.keystore trouvé à la racine du dépôt ; génération d'une clé temporaire."
+            echo "Génération d'une clé de signature temporaire debug.keystore..."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -58,13 +82,42 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+          LIST_OUT=$(keytool -list -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey)
+          SHA1=$(printf '%s\n' "$LIST_OUT" | grep -E '^\s*SHA1:' | head -n 1 | sed 's/^[[:space:]]*SHA1:[[:space:]]*//')
+          SHA256=$(printf '%s\n' "$LIST_OUT" | grep -E '^\s*SHA256:' | head -n 1 | sed 's/^[[:space:]]*SHA256:[[:space:]]*//')
+
+          {
+            echo "### Empreintes de la clé de signature APK (\`debug.keystore\`)"
+            echo ""
+            if [ "$KEYSTORE_SOURCE" = "secret" ]; then
+              echo "- **Origine** : Secret GitHub \`DEBUG_KEYSTORE_BASE64\` (clé fixe)"
+            elif [ "$KEYSTORE_SOURCE" = "repo" ]; then
+              echo "- **Origine** : Fichier \`debug.keystore\` à la racine du dépôt (clé fixe)"
+            else
+              echo "- **Origine** : Clé temporaire générée pour ce build uniquement"
+              echo ""
+              echo "> **Attention — clé temporaire :** la clé de signature est régénérée à chaque compilation, donc l'empreinte **SHA-1** change à chaque build et la connexion Google échouera avec cet APK."
+              echo "> Pour fixer définitivement la clé et la SHA-1 : exécutez le workflow **Générer la clé de signature**, encodez \`debug.keystore\` en Base64 (\`base64 -w0 debug.keystore\`) et enregistrez le résultat dans le secret GitHub \`DEBUG_KEYSTORE_BASE64\` (ou placez \`debug.keystore\` à la racine du dépôt)."
+            fi
+            echo "- **SHA-1** : \`$SHA1\`"
+            echo "- **SHA-256** : \`$SHA256\`"
+            echo "- **Package Android** : \`com.aistudio.scolarid.mkrtxv\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "SHA-1: $SHA1"
+          echo "SHA-256: $SHA256"
+
       - name: Compiler l'APK Debug
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Publier l'APK en artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ScolarID-debug-apk
           path: app/build/outputs/apk/debug/*.apk
