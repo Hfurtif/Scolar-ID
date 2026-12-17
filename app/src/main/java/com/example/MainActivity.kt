@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val container = remember { AppContainer(applicationContext) }
+            val container = remember { AppContainer.getInstance(applicationContext) }
             ScolarIdTheme {
                 ScolarIdRoot(container = container)
             }

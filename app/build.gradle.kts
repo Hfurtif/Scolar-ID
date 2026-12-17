@@ -101,6 +101,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.zxing.core)
   implementation(libs.pdfbox.android)
+  implementation(libs.play.services.auth)
+  implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

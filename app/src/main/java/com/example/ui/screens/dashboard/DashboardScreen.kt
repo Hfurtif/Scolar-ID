@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Class
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.School
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,10 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.example.data.drive.DriveConnectionStatus
 import com.example.data.model.CardTemplateType
 import com.example.data.model.CountryCatalog
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KpiStatCard
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StatusWarning
@@ -69,7 +75,8 @@ fun DashboardScreen(
     onAddStudentClick: (String?) -> Unit,
     onOpenClassesTab: () -> Unit,
     onOpenTeachersTab: () -> Unit,
-    onOpenClassCards: (String) -> Unit
+    onOpenClassCards: (String) -> Unit,
+    onOpenSettingsTab: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val profile = state.profile
@@ -156,6 +163,95 @@ fun DashboardScreen(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bannière non bloquante proposant Google Drive (ou signalant une erreur Drive)
+            if (!state.driveSyncState.isConnected) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_drive_prompt_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Google Drive non connecté (optionnel)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Activez la sauvegarde automatique de vos données et PDF dans les Paramètres.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenSettingsTab,
+                                modifier = Modifier.testTag("dashboard_connect_drive_shortcut")
+                            ) {
+                                Text("Connecter")
+                            }
+                        }
+                    }
+                }
+            } else if (state.driveSyncState.status == DriveConnectionStatus.ERROR) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = StatusErrorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = StatusError,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Synchronisation Google Drive en attente",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StatusError
+                                )
+                                Text(
+                                    text = state.driveSyncState.errorFrenchExplanation
+                                        ?: "Ouvrez les Paramètres pour consulter le détail.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusError,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(onClick = onOpenSettingsTab) {
+                                Text("Voir", color = StatusError)
                             }
                         }
                     }

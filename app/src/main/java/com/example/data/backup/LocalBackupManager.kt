@@ -71,82 +71,118 @@ class LocalBackupManager(private val context: Context) {
         teachers: List<TeacherEntity>
     ): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
-            val exportedAt = System.currentTimeMillis()
-            val filesToPack = mutableListOf<Pair<String, File>>()
-
-            val logoFile = profile.logoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-            val logoEntry = logoFile?.let { file ->
-                val ext = safeImageExtension(file)
-                "media/logo.$ext".also { entry -> filesToPack.add(entry to file) }
-            }
-
-            val signatureFile = profile.signaturePath?.let(::File)?.takeIf { it.exists() && it.isFile }
-            val signatureEntry = signatureFile?.let { file ->
-                val ext = safeImageExtension(file)
-                "media/signature.$ext".also { entry -> filesToPack.add(entry to file) }
-            }
-
-            val studentPhotoEntries = mutableMapOf<String, String>()
-            students.forEach { student ->
-                val photoFile = student.photoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                if (photoFile != null) {
-                    val ext = safeImageExtension(photoFile)
-                    val safeId = sanitizeId(student.id)
-                    val entry = "media/students/$safeId.$ext"
-                    studentPhotoEntries[student.id] = entry
-                    filesToPack.add(entry to photoFile)
-                }
-            }
-
-            val teacherPhotoEntries = mutableMapOf<String, String>()
-            teachers.forEach { teacher ->
-                val photoFile = teacher.photoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                if (photoFile != null) {
-                    val ext = safeImageExtension(photoFile)
-                    val safeId = sanitizeId(teacher.id)
-                    val entry = "media/teachers/$safeId.$ext"
-                    teacherPhotoEntries[teacher.id] = entry
-                    filesToPack.add(entry to photoFile)
-                }
-            }
-
-            val jsonPayload = SchoolJsonSerializer.serializeLocalBackup(
-                profile = profile,
-                classrooms = classrooms,
-                students = students,
-                teachers = teachers,
-                exportedAt = exportedAt,
-                logoZipEntry = logoEntry,
-                signatureZipEntry = signatureEntry,
-                studentPhotoZipEntries = studentPhotoEntries,
-                teacherPhotoZipEntries = teacherPhotoEntries
-            )
-
             val outputStream = context.contentResolver.openOutputStream(targetUri)
                 ?: error("Impossible d'ouvrir le fichier de destination.")
-
             outputStream.use { rawOut ->
-                ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
-                    zos.putNextEntry(ZipEntry(SchoolJsonSerializer.BACKUP_JSON_FILE_NAME))
-                    zos.write(jsonPayload.toByteArray(Charsets.UTF_8))
-                    zos.closeEntry()
+                writeBackupZipToStream(
+                    rawOut = rawOut,
+                    profile = profile,
+                    classrooms = classrooms,
+                    students = students,
+                    teachers = teachers
+                )
+            }
+        }
+    }
 
-                    val buffer = ByteArray(8192)
-                    filesToPack.forEach { (entryPath, file) ->
-                        zos.putNextEntry(ZipEntry(entryPath))
-                        file.inputStream().use { input ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read <= 0) break
-                                zos.write(buffer, 0, read)
-                            }
-                        }
-                        zos.closeEntry()
+    suspend fun exportBackupToFile(
+        targetFile: File,
+        profile: SchoolProfileEntity,
+        classrooms: List<ClassroomEntity>,
+        students: List<StudentEntity>,
+        teachers: List<TeacherEntity>
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            targetFile.parentFile?.mkdirs()
+            FileOutputStream(targetFile).use { rawOut ->
+                writeBackupZipToStream(
+                    rawOut = rawOut,
+                    profile = profile,
+                    classrooms = classrooms,
+                    students = students,
+                    teachers = teachers
+                )
+            }
+        }
+    }
+
+    private fun writeBackupZipToStream(
+        rawOut: java.io.OutputStream,
+        profile: SchoolProfileEntity,
+        classrooms: List<ClassroomEntity>,
+        students: List<StudentEntity>,
+        teachers: List<TeacherEntity>
+    ): Long {
+        val exportedAt = System.currentTimeMillis()
+        val filesToPack = mutableListOf<Pair<String, File>>()
+
+        val logoFile = profile.logoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
+        val logoEntry = logoFile?.let { file ->
+            val ext = safeImageExtension(file)
+            "media/logo.$ext".also { entry -> filesToPack.add(entry to file) }
+        }
+
+        val signatureFile = profile.signaturePath?.let(::File)?.takeIf { it.exists() && it.isFile }
+        val signatureEntry = signatureFile?.let { file ->
+            val ext = safeImageExtension(file)
+            "media/signature.$ext".also { entry -> filesToPack.add(entry to file) }
+        }
+
+        val studentPhotoEntries = mutableMapOf<String, String>()
+        students.forEach { student ->
+            val photoFile = student.photoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
+            if (photoFile != null) {
+                val ext = safeImageExtension(photoFile)
+                val safeId = sanitizeId(student.id)
+                val entry = "media/students/$safeId.$ext"
+                studentPhotoEntries[student.id] = entry
+                filesToPack.add(entry to photoFile)
+            }
+        }
+
+        val teacherPhotoEntries = mutableMapOf<String, String>()
+        teachers.forEach { teacher ->
+            val photoFile = teacher.photoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
+            if (photoFile != null) {
+                val ext = safeImageExtension(photoFile)
+                val safeId = sanitizeId(teacher.id)
+                val entry = "media/teachers/$safeId.$ext"
+                teacherPhotoEntries[teacher.id] = entry
+                filesToPack.add(entry to photoFile)
+            }
+        }
+
+        val jsonPayload = SchoolJsonSerializer.serializeLocalBackup(
+            profile = profile,
+            classrooms = classrooms,
+            students = students,
+            teachers = teachers,
+            exportedAt = exportedAt,
+            logoZipEntry = logoEntry,
+            signatureZipEntry = signatureEntry,
+            studentPhotoZipEntries = studentPhotoEntries,
+            teacherPhotoZipEntries = teacherPhotoEntries
+        )
+
+        ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
+            zos.putNextEntry(ZipEntry(SchoolJsonSerializer.BACKUP_JSON_FILE_NAME))
+            zos.write(jsonPayload.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+
+            val buffer = ByteArray(8192)
+            filesToPack.forEach { (entryPath, file) ->
+                zos.putNextEntry(ZipEntry(entryPath))
+                file.inputStream().use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        zos.write(buffer, 0, read)
                     }
                 }
+                zos.closeEntry()
             }
-            exportedAt
         }
+        return exportedAt
     }
 
     suspend fun inspectBackupZip(sourceUri: Uri): Result<BackupSummary> = withContext(Dispatchers.IO) {

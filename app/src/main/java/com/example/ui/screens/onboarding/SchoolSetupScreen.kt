@@ -1,6 +1,10 @@
 package com.example.ui.screens.onboarding
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -34,15 +38,22 @@ import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,11 +85,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.example.data.drive.DriveConnectionStatus
+import com.example.data.drive.DriveSyncStatusInfo
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupSummary
@@ -90,6 +104,8 @@ import com.example.ui.components.CountryPickerDialog
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.ImageCropDialog
 import com.example.ui.theme.SchoolCardColorPresets
+import com.example.ui.theme.StatusError
+import com.example.ui.theme.StatusErrorContainer
 import com.example.ui.theme.StatusSuccess
 import com.example.ui.theme.StatusSuccessContainer
 import com.example.ui.theme.StatusWarning
@@ -108,10 +124,18 @@ fun SchoolSetupScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val profile = state.profile
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findActivity() }
 
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAddClassDialog by remember { mutableStateOf(false) }
     var editingClassroom by remember { mutableStateOf<ClassroomEntity?>(null) }
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveAuthorizationIntentResult(context, result.data)
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -262,6 +286,20 @@ fun SchoolSetupScreen(
                 }
 
                 if (isSettingsMode) {
+                    GoogleDriveSyncCard(
+                        driveState = state.driveSyncState,
+                        schoolName = profile.name,
+                        isConnecting = state.isDriveConnecting,
+                        onConnectClick = {
+                            viewModel.connectGoogleDrive(hostActivity) { pendingIntent ->
+                                driveAuthLauncher.launch(
+                                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                                )
+                            }
+                        },
+                        onSyncNowClick = viewModel::syncDriveNow,
+                        onDisconnectClick = viewModel::disconnectGoogleDrive
+                    )
                     BackupAndRestoreCard(
                         lastBackupAt = state.lastBackupAt,
                         isBusy = state.isBackupBusy,
@@ -1199,4 +1237,221 @@ private fun BackupSummaryRestoreDialog(
         }
     )
 }
+
+@Composable
+private fun GoogleDriveSyncCard(
+    driveState: DriveSyncStatusInfo,
+    schoolName: String,
+    isConnecting: Boolean,
+    onConnectClick: () -> Unit,
+    onSyncNowClick: () -> Unit,
+    onDisconnectClick: () -> Unit
+) {
+    val formatter = remember { SimpleDateFormat("dd/MM/yyyy à HH:mm", Locale.FRANCE) }
+    val lastSyncLabel = remember(driveState.lastSyncedAt) {
+        if (driveState.lastSyncedAt > 0L) formatter.format(Date(driveState.lastSyncedAt))
+        else "Jamais synchronisé"
+    }
+    val folderDisplayName = remember(schoolName) {
+        "Cartes scolaires – ${schoolName.trim().ifBlank { "Mon École" }}"
+    }
+    val isBusy = isConnecting || driveState.status == DriveConnectionStatus.SYNCING
+
+    val (statusLabel, badgeBg, badgeFg, statusIcon) = when (driveState.status) {
+        DriveConnectionStatus.CONNECTED -> Quad(
+            "Connecté",
+            StatusSuccessContainer,
+            StatusSuccess,
+            Icons.Default.CloudDone
+        )
+        DriveConnectionStatus.SYNCING -> Quad(
+            "Synchronisation…",
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.primary,
+            Icons.Default.CloudSync
+        )
+        DriveConnectionStatus.ERROR -> Quad(
+            "Erreur",
+            StatusErrorContainer,
+            StatusError,
+            Icons.Default.ErrorOutline
+        )
+        DriveConnectionStatus.DISCONNECTED -> Quad(
+            "Non connecté",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Default.CloudOff
+        )
+    }
+
+    SectionCard(
+        title = "Google Drive (optionnel)",
+        trailingAction = {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = badgeBg
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeFg
+                    )
+                }
+            }
+        }
+    ) {
+        Text(
+            text = "L'application reste 100 % locale. Vous pouvez connecter un compte Google du téléphone pour copier automatiquement dans « $folderDisplayName » vos sauvegardes ZIP, cartes PDF par classe et cartes enseignants.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (isBusy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (driveState.isConnected) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Compte connecté : ${driveState.accountLabel}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Dernière synchronisation : $lastSyncLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Sous-dossiers Drive : Sauvegarde (ZIP) • Cartes (PDF) • Enseignants (PDF)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (driveState.status == DriveConnectionStatus.ERROR &&
+            (!driveState.errorFrenchExplanation.isNullOrBlank() || !driveState.errorRawMessage.isNullOrBlank())
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = StatusErrorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (!driveState.errorFrenchExplanation.isNullOrBlank()) {
+                        Text(
+                            text = driveState.errorFrenchExplanation,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StatusError
+                        )
+                    }
+                    if (!driveState.errorRawMessage.isNullOrBlank()) {
+                        Text(
+                            text = "Détail Google : ${driveState.errorRawMessage}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusError.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (!driveState.isConnected) {
+            Button(
+                onClick = onConnectClick,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("connect_drive_button")
+            ) {
+                Icon(Icons.Default.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Connecter Google Drive")
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onSyncNowClick,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("sync_drive_now_button")
+                ) {
+                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Synchroniser maintenant", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onDisconnectClick,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("disconnect_drive_button")
+                ) {
+                    Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Se déconnecter", maxLines = 1)
+                }
+            }
+            if (driveState.status == DriveConnectionStatus.ERROR) {
+                FilledTonalButton(
+                    onClick = onConnectClick,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("reconnect_drive_button")
+                ) {
+                    Icon(Icons.Default.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Autoriser à nouveau Google Drive")
+                }
+            }
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 

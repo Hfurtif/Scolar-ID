@@ -144,7 +144,12 @@ private fun LocalSchoolSessionHost(
             key = "onboarding_$schoolId",
             factory = viewModelFactory {
                 initializer {
-                    SchoolSetupViewModel(container.repository, container.cardRenderer, schoolId)
+                    SchoolSetupViewModel(
+                        repository = container.repository,
+                        cardRenderer = container.cardRenderer,
+                        schoolId = schoolId,
+                        driveSyncCoordinator = container.driveSyncCoordinator
+                    )
                 }
             }
         )
@@ -248,7 +253,13 @@ private fun MainAppShell(
                         val vm: DashboardViewModel = viewModel(
                             key = "dashboard_$schoolId",
                             factory = viewModelFactory {
-                                initializer { DashboardViewModel(container.repository, schoolId) }
+                                initializer {
+                                    DashboardViewModel(
+                                        repository = container.repository,
+                                        schoolId = schoolId,
+                                        driveSyncCoordinator = container.driveSyncCoordinator
+                                    )
+                                }
                             }
                         )
                         DashboardScreen(
@@ -272,6 +283,13 @@ private fun MainAppShell(
                             },
                             onOpenClassCards = { classId ->
                                 navController.navigate(AppRoutes.classCards(classId))
+                            },
+                            onOpenSettingsTab = {
+                                navController.navigate(AppRoutes.SETTINGS) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         )
                     }
@@ -302,7 +320,12 @@ private fun MainAppShell(
                             key = "settings_$schoolId",
                             factory = viewModelFactory {
                                 initializer {
-                                    SchoolSetupViewModel(container.repository, container.cardRenderer, schoolId)
+                                    SchoolSetupViewModel(
+                                        repository = container.repository,
+                                        cardRenderer = container.cardRenderer,
+                                        schoolId = schoolId,
+                                        driveSyncCoordinator = container.driveSyncCoordinator
+                                    )
                                 }
                             }
                         )

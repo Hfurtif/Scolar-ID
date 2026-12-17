@@ -37,7 +37,8 @@ class SchoolRepository(
     private val dao: ScolarIdDao,
     private val sessionManager: SessionManager,
     val mediaStorage: MediaStorageManager,
-    private val localBackupManager: LocalBackupManager
+    private val localBackupManager: LocalBackupManager,
+    private val onLocalDataMutated: () -> Unit = {}
 ) {
     val activeSchoolId: Flow<String?> = sessionManager.currentSchoolId
     val lastBackupAt: Flow<Long> = sessionManager.lastBackupAt
@@ -90,6 +91,7 @@ class SchoolRepository(
 
         val now = System.currentTimeMillis()
         dao.upsertSchoolProfile(profile.copy(updatedAt = now))
+        onLocalDataMutated()
         return Result.success(Unit)
     }
 
@@ -223,6 +225,7 @@ class SchoolRepository(
                         teachers = restoredTeachers
                     )
                     sessionManager.setActiveSchoolId(schoolId)
+                    onLocalDataMutated()
 
                     Result.success(
                         BackupRestoreResult(
@@ -367,6 +370,7 @@ class SchoolRepository(
                         newStudents = newStudents,
                         newTeachers = newTeachers
                     )
+                    onLocalDataMutated()
 
                     Result.success(
                         BackupRestoreResult(
@@ -459,6 +463,7 @@ class SchoolRepository(
                 updatedAt = now
             )
         )
+        onLocalDataMutated()
         return Result.success(id)
     }
 
@@ -487,6 +492,7 @@ class SchoolRepository(
                 updatedAt = now
             )
         )
+        onLocalDataMutated()
         return Result.success(Unit)
     }
 
@@ -500,6 +506,7 @@ class SchoolRepository(
         }
         dao.deleteStudentsByClassroom(schoolId, classroom.id)
         dao.deleteClassroom(classroom)
+        onLocalDataMutated()
         return Result.success(Unit)
     }
 
@@ -573,6 +580,7 @@ class SchoolRepository(
         } else {
             dao.updateStudent(normalized)
         }
+        onLocalDataMutated()
         return Result.success(normalized.id)
     }
 
@@ -580,6 +588,7 @@ class SchoolRepository(
         if (student.schoolId == schoolId) {
             mediaStorage.deleteFileIfOwned(student.photoPath)
             dao.deleteStudent(schoolId, student.id)
+            onLocalDataMutated()
         }
     }
 
@@ -676,6 +685,9 @@ class SchoolRepository(
 
         if (toInsert.isNotEmpty()) dao.insertStudents(toInsert)
         toUpdate.forEach { dao.updateStudent(it) }
+        if (toInsert.isNotEmpty() || toUpdate.isNotEmpty()) {
+            onLocalDataMutated()
+        }
         return Result.success(toInsert.size + toUpdate.size)
     }
 
@@ -717,6 +729,9 @@ class SchoolRepository(
                 unmatched.add(displayName)
             }
         }
+        if (matched > 0) {
+            onLocalDataMutated()
+        }
         return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
     }
 
@@ -757,6 +772,7 @@ class SchoolRepository(
                 updatedAt = now
             )
         )
+        onLocalDataMutated()
     }
 
     suspend fun saveTeacher(teacher: TeacherEntity): Result<String> {
@@ -799,6 +815,7 @@ class SchoolRepository(
         } else {
             dao.updateTeacher(normalized)
         }
+        onLocalDataMutated()
         return Result.success(normalized.id)
     }
 
@@ -806,6 +823,7 @@ class SchoolRepository(
         if (teacher.schoolId == schoolId) {
             mediaStorage.deleteFileIfOwned(teacher.photoPath)
             dao.deleteTeacher(schoolId, teacher.id)
+            onLocalDataMutated()
         }
     }
 
@@ -905,6 +923,9 @@ class SchoolRepository(
 
         if (toInsert.isNotEmpty()) dao.insertTeachers(toInsert)
         toUpdate.forEach { dao.updateTeacher(it) }
+        if (toInsert.isNotEmpty() || toUpdate.isNotEmpty()) {
+            onLocalDataMutated()
+        }
         return Result.success(toInsert.size + toUpdate.size)
     }
 
@@ -944,6 +965,9 @@ class SchoolRepository(
             } else {
                 unmatched.add(displayName)
             }
+        }
+        if (matched > 0) {
+            onLocalDataMutated()
         }
         return BatchPhotoImportReport(matchedCount = matched, unmatchedNames = unmatched)
     }

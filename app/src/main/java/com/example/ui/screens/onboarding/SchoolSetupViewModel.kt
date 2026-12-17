@@ -1,9 +1,18 @@
 package com.example.ui.screens.onboarding
 
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.drive.DriveAuthHelper
+import com.example.data.drive.DriveAuthOutcome
+import com.example.data.drive.DriveSyncCoordinator
+import com.example.data.drive.DriveSyncStatusInfo
+import com.example.data.drive.SyncExecutionResult
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupSummary
@@ -32,6 +41,8 @@ data class SchoolSetupUiState(
     val isSaving: Boolean = false,
     val isBackupBusy: Boolean = false,
     val lastBackupAt: Long = 0L,
+    val driveSyncState: DriveSyncStatusInfo = DriveSyncStatusInfo(),
+    val isDriveConnecting: Boolean = false,
     val pendingBackupUri: Uri? = null,
     val pendingBackupSummary: BackupSummary? = null,
     val showReplaceConfirmDialog: Boolean = false,
@@ -47,7 +58,8 @@ data class SchoolSetupUiState(
 class SchoolSetupViewModel(
     private val repository: SchoolRepository,
     private val cardRenderer: CardBitmapRenderer,
-    private val schoolId: String
+    private val schoolId: String,
+    private val driveSyncCoordinator: DriveSyncCoordinator? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SchoolSetupUiState())
@@ -81,6 +93,13 @@ class SchoolSetupViewModel(
         viewModelScope.launch {
             repository.lastBackupAt.collect { timestamp ->
                 _uiState.update { it.copy(lastBackupAt = timestamp) }
+            }
+        }
+        driveSyncCoordinator?.let { coordinator ->
+            viewModelScope.launch {
+                coordinator.driveSyncState.collect { driveState ->
+                    _uiState.update { it.copy(driveSyncState = driveState) }
+                }
             }
         }
     }
@@ -353,6 +372,116 @@ class SchoolSetupViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    // --- Google Drive (synchronisation optionnelle) ---
+
+    fun connectGoogleDrive(
+        activity: Activity?,
+        onNeedsResolution: (PendingIntent) -> Unit
+    ) {
+        val coordinator = driveSyncCoordinator ?: return
+        if (activity == null) {
+            viewModelScope.launch {
+                coordinator.recordAuthFailure(
+                    rawError = "No host Activity available",
+                    frenchExplanation = "Impossible d'ouvrir la fenêtre de sélection du compte Google depuis cet écran."
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDriveConnecting = true, errorMessage = null, successMessage = null) }
+            when (val outcome = DriveAuthHelper.requestInteractiveAuthorization(activity)) {
+                is DriveAuthOutcome.NeedsResolution -> {
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                    onNeedsResolution(outcome.pendingIntent)
+                }
+                is DriveAuthOutcome.Authorized -> {
+                    val syncRes = coordinator.onAuthorizationGranted(outcome)
+                    _uiState.update { state ->
+                        state.copy(
+                            isDriveConnecting = false,
+                            successMessage = if (syncRes is SyncExecutionResult.Success) {
+                                "Google Drive connecté et synchronisé."
+                            } else state.successMessage
+                        )
+                    }
+                }
+                is DriveAuthOutcome.Failure -> {
+                    coordinator.recordAuthFailure(outcome.rawErrorMessage, outcome.frenchExplanation)
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                }
+                DriveAuthOutcome.Cancelled -> {
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                }
+            }
+        }
+    }
+
+    fun onDriveAuthorizationIntentResult(context: Context, intentData: Intent?) {
+        val coordinator = driveSyncCoordinator ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDriveConnecting = true) }
+            when (val outcome = DriveAuthHelper.handleAuthorizationIntentResult(context, intentData)) {
+                is DriveAuthOutcome.Authorized -> {
+                    val syncRes = coordinator.onAuthorizationGranted(outcome)
+                    _uiState.update { state ->
+                        state.copy(
+                            isDriveConnecting = false,
+                            successMessage = if (syncRes is SyncExecutionResult.Success) {
+                                "Google Drive connecté et synchronisé."
+                            } else state.successMessage
+                        )
+                    }
+                }
+                is DriveAuthOutcome.Failure -> {
+                    coordinator.recordAuthFailure(outcome.rawErrorMessage, outcome.frenchExplanation)
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                }
+                DriveAuthOutcome.Cancelled -> {
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                }
+                is DriveAuthOutcome.NeedsResolution -> {
+                    coordinator.recordAuthFailure(
+                        rawError = "Additional authorization resolution needed",
+                        frenchExplanation = "L'autorisation Google Drive n'a pas pu être finalisée. Réessayez."
+                    )
+                    _uiState.update { it.copy(isDriveConnecting = false) }
+                }
+            }
+        }
+    }
+
+    fun syncDriveNow() {
+        val coordinator = driveSyncCoordinator ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null, successMessage = null) }
+            when (coordinator.syncNowFromUser()) {
+                SyncExecutionResult.Success -> {
+                    _uiState.update {
+                        it.copy(successMessage = "Synchronisation Google Drive terminée avec succès.")
+                    }
+                }
+                SyncExecutionResult.Skipped -> Unit
+                is SyncExecutionResult.RetryableFailure,
+                is SyncExecutionResult.PermanentFailure -> Unit
+            }
+        }
+    }
+
+    fun disconnectGoogleDrive() {
+        val coordinator = driveSyncCoordinator ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDriveConnecting = true, errorMessage = null, successMessage = null) }
+            coordinator.disconnectDrive()
+            _uiState.update {
+                it.copy(
+                    isDriveConnecting = false,
+                    successMessage = "Google Drive déconnecté. Toutes vos données locales restent conservées."
+                )
+            }
         }
     }
 
