@@ -19,7 +19,7 @@ import com.example.data.model.TeacherEntity
         StudentEntity::class,
         TeacherEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -379,6 +379,69 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migration sans perte (v6 -> v7) : ajoute les slogans personnalisables des cartes
+         * et la photo optionnelle du bâtiment de l'école sans modifier les données existantes.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "secondarySlogan",
+                    "TEXT NOT NULL DEFAULT 'Apprendre aujourd''hui, réussir demain.'"
+                )
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "footerExcellenceText",
+                    "TEXT NOT NULL DEFAULT 'Ensemble pour une éducation d''excellence'"
+                )
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "footerBottomSlogan",
+                    "TEXT NOT NULL DEFAULT 'Une école, un avenir meilleur.'"
+                )
+                addColumnIfMissing(db, "school_profiles", "buildingPhotoPath", "TEXT")
+            }
+        }
+
+        val MIGRATION_5_7 = object : Migration(5, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        val MIGRATION_4_7 = object : Migration(4, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        val MIGRATION_3_7 = object : Migration(3, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_7 = object : Migration(2, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_7 = object : Migration(1, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
         private fun addColumnIfMissing(
             db: SupportSQLiteDatabase,
             tableName: String,
@@ -421,7 +484,13 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                         MIGRATION_4_6,
                         MIGRATION_3_6,
                         MIGRATION_2_6,
-                        MIGRATION_1_6
+                        MIGRATION_1_6,
+                        MIGRATION_6_7,
+                        MIGRATION_5_7,
+                        MIGRATION_4_7,
+                        MIGRATION_3_7,
+                        MIGRATION_2_7,
+                        MIGRATION_1_7
                     )
                     .build()
                     .also { INSTANCE = it }

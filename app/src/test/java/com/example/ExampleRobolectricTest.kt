@@ -195,7 +195,7 @@ class ExampleRobolectricTest {
         ).writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, ScolarIdDatabase::class.java, dbName)
-            .addMigrations(ScolarIdDatabase.MIGRATION_5_6)
+            .addMigrations(ScolarIdDatabase.MIGRATION_5_6, ScolarIdDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -204,6 +204,9 @@ class ExampleRobolectricTest {
             val school = dao.getAnySchoolProfile()
             assertNotNull(school)
             assertEquals("Lycée Test", school!!.name)
+            assertEquals("Apprendre aujourd'hui, réussir demain.", school.secondarySlogan)
+            assertEquals("Ensemble pour une éducation d'excellence", school.footerExcellenceText)
+            assertEquals("Une école, un avenir meilleur.", school.footerBottomSlogan)
 
             val classrooms = dao.getClassrooms("school_1")
             assertEquals(1, classrooms.size)
@@ -234,5 +237,62 @@ class ExampleRobolectricTest {
         sqliteDb.close()
         roomDb.close()
         context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun `classic and modern cards render CR80 bitmaps for students and teachers`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val renderer = com.example.domain.card.CardBitmapRenderer(context)
+
+        val baseSchool = com.example.data.model.SchoolProfileEntity(
+            schoolId = "sch_1",
+            name = "Lycée Moderne d'Excellence Jean-Baptiste Poquelin",
+            motto = "Discipline • Travail • Excellence",
+            countryCode = "CI",
+            phones = "+225 07 00 00 00",
+            directorName = "Mme Koné Aminata",
+            directorTitle = "La Proviseure"
+        )
+        val student = com.example.data.model.StudentEntity(
+            id = "stu_1",
+            schoolId = "sch_1",
+            classroomId = "cls_1",
+            lastName = "KOUASSI",
+            firstName = "Amina",
+            birthDateAndPlace = "14/05/2009 à Abidjan",
+            matricule = "EL-2026-0001",
+            parentContact = "+225 01 23 45 67",
+            sex = "F"
+        )
+        val teacher = com.example.data.model.TeacherEntity(
+            id = "tea_1",
+            schoolId = "sch_1",
+            lastName = "TRAORE",
+            firstName = "Ibrahim",
+            birthDateAndPlace = "10/03/1982 à Bouaké",
+            role = "Professeur principal",
+            subjects = "Mathématiques & Physique-Chimie",
+            matricule = "ENS-2026-0001",
+            phone = "+225 05 99 88 77",
+            sex = "M",
+            startDate = "2018"
+        )
+
+        listOf(
+            com.example.data.model.CardTemplateType.CLASSIC.name,
+            com.example.data.model.CardTemplateType.MODERN.name
+        ).forEach { templateName ->
+            val school = baseSchool.copy(cardTemplate = templateName)
+            val sr = renderer.renderRecto(school, student, "Terminale S1", clipRoundedCorners = true)
+            val sv = renderer.renderVerso(school, student, "Terminale S1", clipRoundedCorners = true)
+            val tr = renderer.renderTeacherRecto(school, teacher, clipRoundedCorners = true)
+            val tv = renderer.renderTeacherVerso(school, teacher, clipRoundedCorners = true)
+
+            listOf(sr, sv, tr, tv).forEach { bmp ->
+                assertEquals(1011, bmp.width)
+                assertEquals(638, bmp.height)
+                bmp.recycle()
+            }
+        }
     }
 }

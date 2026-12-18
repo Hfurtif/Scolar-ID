@@ -18,6 +18,7 @@ data class LocalSchoolBackupData(
     val teachers: List<TeacherEntity>,
     val logoZipEntry: String? = null,
     val signatureZipEntry: String? = null,
+    val buildingPhotoZipEntry: String? = null,
     val studentPhotoZipEntries: Map<String, String> = emptyMap(),
     val teacherPhotoZipEntries: Map<String, String> = emptyMap()
 )
@@ -39,11 +40,12 @@ object SchoolJsonSerializer {
         exportedAt: Long,
         logoZipEntry: String?,
         signatureZipEntry: String?,
+        buildingPhotoZipEntry: String? = null,
         studentPhotoZipEntries: Map<String, String>,
         teacherPhotoZipEntries: Map<String, String>
     ): String {
         val root = JSONObject()
-        root.put("schemaVersion", 3)
+        root.put("schemaVersion", 4)
         root.put("app", "ScolarID")
         root.put("exportedAt", exportedAt)
         root.put("updatedAt", exportedAt)
@@ -52,6 +54,9 @@ object SchoolJsonSerializer {
             put("schoolId", profile.schoolId)
             put("name", profile.name)
             put("motto", profile.motto)
+            put("secondarySlogan", profile.secondarySlogan)
+            put("footerExcellenceText", profile.footerExcellenceText)
+            put("footerBottomSlogan", profile.footerBottomSlogan)
             put("countryCode", profile.countryCode)
             put("cityAddress", profile.cityAddress)
             put("phones", profile.phones)
@@ -69,6 +74,7 @@ object SchoolJsonSerializer {
             put("isSetupComplete", profile.isSetupComplete)
             put("logoEntry", logoZipEntry ?: JSONObject.NULL)
             put("signatureEntry", signatureZipEntry ?: JSONObject.NULL)
+            put("buildingPhotoEntry", buildingPhotoZipEntry ?: JSONObject.NULL)
             put("updatedAt", profile.updatedAt)
         })
 
@@ -139,6 +145,22 @@ object SchoolJsonSerializer {
                 name = schoolObj.optString("name"),
                 logoPath = null,
                 motto = schoolObj.optString("motto"),
+                secondarySlogan = if (schoolObj.has("secondarySlogan")) {
+                    schoolObj.optString("secondarySlogan")
+                } else {
+                    "Apprendre aujourd'hui, réussir demain."
+                },
+                footerExcellenceText = if (schoolObj.has("footerExcellenceText")) {
+                    schoolObj.optString("footerExcellenceText")
+                } else {
+                    "Ensemble pour une éducation d'excellence"
+                },
+                footerBottomSlogan = if (schoolObj.has("footerBottomSlogan")) {
+                    schoolObj.optString("footerBottomSlogan")
+                } else {
+                    "Une école, un avenir meilleur."
+                },
+                buildingPhotoPath = null,
                 countryCode = schoolObj.optString("countryCode").ifBlank { "FR" },
                 cityAddress = schoolObj.optString("cityAddress"),
                 phones = schoolObj.optString("phones"),
@@ -251,6 +273,7 @@ object SchoolJsonSerializer {
                 teachers = teachers,
                 logoZipEntry = schoolObj.optNullableString("logoEntry"),
                 signatureZipEntry = schoolObj.optNullableString("signatureEntry"),
+                buildingPhotoZipEntry = schoolObj.optNullableString("buildingPhotoEntry"),
                 studentPhotoZipEntries = studentPhotoEntries,
                 teacherPhotoZipEntries = teacherPhotoEntries
             )

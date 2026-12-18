@@ -128,6 +128,12 @@ class LocalBackupManager(private val context: Context) {
             "media/signature.$ext".also { entry -> filesToPack.add(entry to file) }
         }
 
+        val buildingFile = profile.buildingPhotoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
+        val buildingEntry = buildingFile?.let { file ->
+            val ext = safeImageExtension(file)
+            "media/building.$ext".also { entry -> filesToPack.add(entry to file) }
+        }
+
         val studentPhotoEntries = mutableMapOf<String, String>()
         students.forEach { student ->
             val photoFile = student.photoPath?.let(::File)?.takeIf { it.exists() && it.isFile }
@@ -160,6 +166,7 @@ class LocalBackupManager(private val context: Context) {
             exportedAt = exportedAt,
             logoZipEntry = logoEntry,
             signatureZipEntry = signatureEntry,
+            buildingPhotoZipEntry = buildingEntry,
             studentPhotoZipEntries = studentPhotoEntries,
             teacherPhotoZipEntries = teacherPhotoEntries
         )

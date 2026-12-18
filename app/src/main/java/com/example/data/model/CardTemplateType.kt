@@ -9,11 +9,11 @@ enum class CardTemplateType(
 ) {
     CLASSIC(
         displayName = "Classique",
-        description = "Bandeau supérieur, vague dorée, cadre photo institutionnel et bandeau bas."
+        description = "En-tête bleu et or, logo encadré étoilé, vague dorée, étiquettes foncées et QR code."
     ),
     MODERN(
         displayName = "Moderne",
-        description = "Fond illustré du bâtiment scolaire, QR code d'identification et badges modernes."
+        description = "Courbe dorée dynamique, étiquettes fléchées, ruban doré et sceau étoilé au verso."
     );
 
     companion object {

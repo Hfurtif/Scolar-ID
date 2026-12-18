@@ -151,12 +151,21 @@ class SchoolRepository(
                             fileNamePrefix = "signature"
                         )
                     }
+                    val restoredBuildingPath = extracted.resolveMediaFile(data.buildingPhotoZipEntry)?.let { file ->
+                        mediaStorage.copyLocalFileToSchoolMedia(
+                            schoolId = schoolId,
+                            sourceFile = file,
+                            subFolder = "school",
+                            fileNamePrefix = "building"
+                        )
+                    }
 
                     val now = System.currentTimeMillis()
                     val restoredProfile = data.profile.copy(
                         schoolId = schoolId,
                         logoPath = restoredLogoPath,
                         signaturePath = restoredSignaturePath,
+                        buildingPhotoPath = restoredBuildingPath,
                         isSetupComplete = data.profile.isSetupComplete || data.profile.name.isNotBlank(),
                         updatedAt = now
                     )
@@ -252,10 +261,15 @@ class SchoolRepository(
                             ?: extracted.resolveMediaFile(data.signatureZipEntry)?.let { file ->
                                 mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "signature")
                             }
+                        val building = currentProfile?.buildingPhotoPath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.buildingPhotoZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "building")
+                            }
                         data.profile.copy(
                             schoolId = schoolId,
                             logoPath = logo,
                             signaturePath = signature,
+                            buildingPhotoPath = building,
                             isSetupComplete = data.profile.isSetupComplete || data.profile.name.isNotBlank(),
                             updatedAt = now
                         )
@@ -268,10 +282,18 @@ class SchoolRepository(
                             ?: extracted.resolveMediaFile(data.signatureZipEntry)?.let { file ->
                                 mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "signature")
                             }
+                        val building = currentProfile.buildingPhotoPath?.takeIf { java.io.File(it).exists() }
+                            ?: extracted.resolveMediaFile(data.buildingPhotoZipEntry)?.let { file ->
+                                mediaStorage.copyLocalFileToSchoolMedia(schoolId, file, "school", "building")
+                            }
                         currentProfile.copy(
                             logoPath = logo,
                             signaturePath = signature,
+                            buildingPhotoPath = building,
                             motto = currentProfile.motto.ifBlank { data.profile.motto },
+                            secondarySlogan = currentProfile.secondarySlogan.ifBlank { data.profile.secondarySlogan },
+                            footerExcellenceText = currentProfile.footerExcellenceText.ifBlank { data.profile.footerExcellenceText },
+                            footerBottomSlogan = currentProfile.footerBottomSlogan.ifBlank { data.profile.footerBottomSlogan },
                             cityAddress = currentProfile.cityAddress.ifBlank { data.profile.cityAddress },
                             phones = currentProfile.phones.ifBlank { data.profile.phones },
                             email = currentProfile.email.ifBlank { data.profile.email },

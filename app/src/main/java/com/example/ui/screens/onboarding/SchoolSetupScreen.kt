@@ -154,16 +154,24 @@ fun SchoolSetupScreen(
     val signaturePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { viewModel.onImagePicked(it, PendingCropTarget.SIGNATURE) }
     }
+    val buildingPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { viewModel.onImagePicked(it, PendingCropTarget.BUILDING) }
+    }
 
     if (state.pendingCropBitmap != null && state.pendingCropTarget != null) {
         val target = state.pendingCropTarget!!
+        val (cropTitle, aspectRatio, outW, outH, keepAlpha) = when (target) {
+            PendingCropTarget.LOGO -> CropDialogParams("Recadrer le logo de l'école", 1f, 512, 512, true)
+            PendingCropTarget.SIGNATURE -> CropDialogParams("Recadrer la signature / cachet", 2.6f, 650, 250, true)
+            PendingCropTarget.BUILDING -> CropDialogParams("Recadrer la photo du bâtiment", 16f / 10f, 960, 600, false)
+        }
         ImageCropDialog(
             sourceBitmap = state.pendingCropBitmap!!,
-            title = if (target == PendingCropTarget.LOGO) "Recadrer le logo de l'école" else "Recadrer la signature / cachet",
-            targetAspectRatio = if (target == PendingCropTarget.LOGO) 1f else 2.6f,
-            outputWidth = if (target == PendingCropTarget.LOGO) 512 else 650,
-            outputHeight = if (target == PendingCropTarget.LOGO) 512 else 250,
-            preserveTransparency = true,
+            title = cropTitle,
+            targetAspectRatio = aspectRatio,
+            outputWidth = outW,
+            outputHeight = outH,
+            preserveTransparency = keepAlpha,
             onDismiss = viewModel::dismissCrop,
             onCropConfirmed = viewModel::confirmCrop
         )
@@ -369,12 +377,23 @@ fun SchoolSetupScreen(
                     OutlinedTextField(
                         value = profile.motto,
                         onValueChange = { v -> viewModel.updateProfile { it.copy(motto = v) } },
-                        label = { Text("Devise / slogan") },
+                        label = { Text("Devise / slogan principal") },
                         placeholder = { Text("Ex. Discipline • Travail • Réussite") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("school_motto_input")
+                    )
+
+                    OutlinedTextField(
+                        value = profile.secondarySlogan,
+                        onValueChange = { v -> viewModel.updateProfile { it.copy(secondarySlogan = v) } },
+                        label = { Text("Slogan secondaire (verso)") },
+                        placeholder = { Text("Ex. Apprendre aujourd'hui, réussir demain.") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("school_secondary_slogan_input")
                     )
 
                     // Logo upload + aperçu
@@ -757,6 +776,98 @@ fun SchoolSetupScreen(
                         }
                     }
 
+                    // Textes personnalisables des bandeaux (Classique) et photo optionnelle du bâtiment (Moderne)
+                    OutlinedTextField(
+                        value = profile.footerExcellenceText,
+                        onValueChange = { v -> viewModel.updateProfile { it.copy(footerExcellenceText = v) } },
+                        label = { Text("Texte bandeau bas recto (Modèle Classique)") },
+                        placeholder = { Text("Ensemble pour une éducation d'excellence") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("school_footer_excellence_input")
+                    )
+
+                    OutlinedTextField(
+                        value = profile.footerBottomSlogan,
+                        onValueChange = { v -> viewModel.updateProfile { it.copy(footerBottomSlogan = v) } },
+                        label = { Text("Slogan bandeau bas verso (Modèle Classique)") },
+                        placeholder = { Text("Une école, un avenir meilleur.") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("school_footer_bottom_slogan_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .width(108.dp)
+                                .height(68.dp)
+                        ) {
+                            if (!profile.buildingPhotoPath.isNullOrBlank() && File(profile.buildingPhotoPath).exists()) {
+                                Image(
+                                    painter = rememberAsyncImagePainter(File(profile.buildingPhotoPath)),
+                                    contentDescription = "Photo du bâtiment de l'école",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Aucun bâtiment",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Photo du bâtiment de l'école (optionnel)",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "Affichée en filigrane flouté à gauche au verso du modèle Moderne.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        buildingPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("upload_building_photo_button")
+                                ) {
+                                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (profile.buildingPhotoPath.isNullOrBlank()) "Importer" else "Changer")
+                                }
+                                if (!profile.buildingPhotoPath.isNullOrBlank()) {
+                                    IconButton(
+                                        onClick = viewModel::removeBuildingPhoto,
+                                        modifier = Modifier.testTag("remove_building_photo_button")
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Supprimer la photo du bâtiment")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Text(
                         text = "Palettes harmonisées (adaptables à votre logo)",
                         style = MaterialTheme.typography.labelLarge
@@ -988,6 +1099,14 @@ private fun SectionCard(
         }
     }
 }
+
+private data class CropDialogParams(
+    val title: String,
+    val aspectRatio: Float,
+    val outputWidth: Int,
+    val outputHeight: Int,
+    val preserveTransparency: Boolean
+)
 
 private class ColumnScopeContent(private val delegate: androidx.compose.foundation.layout.ColumnScope) :
     androidx.compose.foundation.layout.ColumnScope by delegate

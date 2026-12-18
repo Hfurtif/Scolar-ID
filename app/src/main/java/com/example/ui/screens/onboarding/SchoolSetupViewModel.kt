@@ -31,7 +31,8 @@ import kotlinx.coroutines.withContext
 
 enum class PendingCropTarget {
     LOGO,
-    SIGNATURE
+    SIGNATURE,
+    BUILDING
 }
 
 data class SchoolSetupUiState(
@@ -162,11 +163,20 @@ class SchoolSetupViewModel(
                     preserveTransparency = true,
                     previousPath = currentProfile.signaturePath
                 )
+                PendingCropTarget.BUILDING -> repository.mediaStorage.saveSchoolBitmap(
+                    schoolId = schoolId,
+                    subFolder = "school",
+                    fileNamePrefix = "building",
+                    bitmap = croppedBitmap,
+                    preserveTransparency = false,
+                    previousPath = currentProfile.buildingPhotoPath
+                )
             }
             _uiState.update { state ->
                 val updated = when (target) {
                     PendingCropTarget.LOGO -> currentProfile.copy(logoPath = path)
                     PendingCropTarget.SIGNATURE -> currentProfile.copy(signaturePath = path)
+                    PendingCropTarget.BUILDING -> currentProfile.copy(buildingPhotoPath = path)
                 }
                 state.copy(
                     profile = updated,
@@ -183,6 +193,12 @@ class SchoolSetupViewModel(
         val current = _uiState.value.profile ?: return
         repository.mediaStorage.deleteFileIfOwned(current.signaturePath)
         updateProfile { it.copy(signaturePath = null) }
+    }
+
+    fun removeBuildingPhoto() {
+        val current = _uiState.value.profile ?: return
+        repository.mediaStorage.deleteFileIfOwned(current.buildingPhotoPath)
+        updateProfile { it.copy(buildingPhotoPath = null) }
     }
 
     fun addClassroom(level: String, name: String) {
