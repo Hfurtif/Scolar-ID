@@ -16,6 +16,7 @@ import com.example.data.drive.SyncExecutionResult
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupSummary
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -239,6 +240,10 @@ class SchoolSetupViewModel(
             profile.phones.isBlank() -> "Veuillez saisir au moins un numéro de téléphone."
             profile.directorName.isBlank() -> "Veuillez indiquer le nom du directeur ou de la directrice."
             profile.academicYear.isBlank() -> "Veuillez renseigner l'année scolaire en cours (ex. ${AcademicYearDefaults.currentAcademicYear()})."
+            profile.studentCardValidityYears !in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS ->
+                "La durée de validité des cartes élèves doit être comprise entre ${CardValidityUtils.MIN_VALIDITY_YEARS} et ${CardValidityUtils.MAX_VALIDITY_YEARS} ans."
+            profile.teacherCardValidityYears !in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS ->
+                "La durée de validité des cartes enseignants doit être comprise entre ${CardValidityUtils.MIN_VALIDITY_YEARS} et ${CardValidityUtils.MAX_VALIDITY_YEARS} ans."
             classes.isEmpty() -> "Veuillez créer au moins une classe avant de continuer."
             else -> null
         }

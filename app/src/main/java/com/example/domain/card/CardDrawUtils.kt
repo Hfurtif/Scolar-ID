@@ -45,6 +45,7 @@ internal data class CardRenderSpec(
     val photoPath: String?,
     val qrContent: String,
     val cardTitle: String,
+    val expiryDate: String = "",
     val rectoFields: List<CardField>,
     val versoFields: List<CardField>
 )

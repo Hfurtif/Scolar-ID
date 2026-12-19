@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -87,9 +88,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.TeacherAccentColorPresets
 import com.example.data.model.TeacherEntity
+import com.example.ui.components.CardDateEditDialog
+import com.example.ui.components.CardValidityStatusBadge
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.StatusWarning
@@ -112,6 +116,7 @@ fun TeachersScreen(
     var pendingFileToSave by remember { mutableStateOf<File?>(null) }
     var showExportAllOptions by remember { mutableStateOf(false) }
     var showAccentDialog by remember { mutableStateOf(false) }
+    var teacherToRenew by remember { mutableStateOf<TeacherEntity?>(null) }
     var confirmDeleteTeacher by remember { mutableStateOf<TeacherEntity?>(null) }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
@@ -222,6 +227,26 @@ fun TeachersScreen(
             },
             confirmButton = {
                 Button(onClick = viewModel::dismissBatchPhotoReport) { Text("OK") }
+            }
+        )
+    }
+
+    // Renouvellement individuel d'une carte enseignant (ne modifie aucun autre champ)
+    if (teacherToRenew != null) {
+        val target = teacherToRenew!!
+        val validityYears = CardValidityUtils.clampValidityYears(
+            state.school?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+        )
+        CardDateEditDialog(
+            title = "Renouveler la carte",
+            subtitle = "Nouvelle date d'émission pour ${target.lastName} ${target.firstName}. Les autres informations ne seront pas modifiées.",
+            confirmLabel = "Renouveler",
+            validityYears = validityYears,
+            onDismiss = { teacherToRenew = null },
+            onConfirm = { newIssue, newExpiry ->
+                viewModel.renewTeacherCard(target, newIssue, newExpiry)
+                teacherToRenew = null
             }
         )
     }
@@ -351,6 +376,27 @@ fun TeachersScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val detailValidityYears = CardValidityUtils.clampValidityYears(
+                                state.school?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+                                CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+                            )
+                            val (detailIssue, detailExpiry) = CardValidityUtils.resolveDates(
+                                issueDate = detail.teacher.issueDate,
+                                expiryDate = detail.teacher.expiryDate,
+                                createdAtMillis = detail.teacher.createdAt,
+                                validityYears = detailValidityYears
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Émise : $detailIssue • Valable : $detailExpiry",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                CardValidityStatusBadge(expiryDate = detailExpiry)
+                            }
                         }
                         IconButton(onClick = viewModel::dismissTeacherDetail) {
                             Icon(Icons.Default.Close, contentDescription = "Fermer l'aperçu")
@@ -398,6 +444,17 @@ fun TeachersScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("PNG")
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { teacherToRenew = detail.teacher },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("renew_teacher_card_button")
+                    ) {
+                        Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Renouveler la carte")
                     }
 
                     Row(
@@ -641,6 +698,17 @@ private fun TeacherCardGridItem(
                 }
             }
 
+            val itemValidityYears = CardValidityUtils.clampValidityYears(
+                school?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+                CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+            )
+            val (_, itemExpiry) = CardValidityUtils.resolveDates(
+                issueDate = teacher.issueDate,
+                expiryDate = teacher.expiryDate,
+                createdAtMillis = teacher.createdAt,
+                validityYears = itemValidityYears
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -669,29 +737,40 @@ private fun TeacherCardGridItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    Text(
+                        text = "Valable jusqu'au : $itemExpiry",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                if (!teacher.isCardComplete) {
-                    val badgeLabel = if (teacher.photoPath.isNullOrBlank() &&
-                        teacher.lastName.isNotBlank() &&
-                        teacher.firstName.isNotBlank() &&
-                        teacher.birthDateAndPlace.isNotBlank() &&
-                        teacher.role.isNotBlank() &&
-                        teacher.phone.isNotBlank()
-                    ) {
-                        "Photo manquante"
-                    } else {
-                        "Carte incomplète"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = StatusWarningContainer
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusWarning,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CardValidityStatusBadge(expiryDate = itemExpiry)
+                    if (!teacher.isCardComplete) {
+                        val badgeLabel = if (teacher.photoPath.isNullOrBlank() &&
+                            teacher.lastName.isNotBlank() &&
+                            teacher.firstName.isNotBlank() &&
+                            teacher.birthDateAndPlace.isNotBlank() &&
+                            teacher.role.isNotBlank() &&
+                            teacher.phone.isNotBlank()
+                        ) {
+                            "Photo manquante"
+                        } else {
+                            "Carte incomplète"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = StatusWarningContainer
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }

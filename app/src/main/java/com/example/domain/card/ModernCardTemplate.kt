@@ -366,13 +366,52 @@ internal class ModernCardTemplate(private val kit: CardDrawToolkit) {
         // Boîte « SIGNATURE DE LA DIRECTION » à droite
         kit.drawSignatureBox(
             canvas = canvas,
-            box = RectF(546f, 248f, w - 30f, 566f),
+            box = RectF(546f, 248f, w - 30f, 532f),
             signaturePath = school.signaturePath,
             directorTitle = school.directorTitle.ifBlank { "La Direction" },
             directorName = school.directorName,
             primaryColor = primary,
             accentColor = accent
         )
+
+        // Date de validité sous la boîte de signature
+        if (spec.expiryDate.isNotBlank()) {
+            val validityRect = RectF(546f, 546f, w - 30f, 592f)
+            canvas.drawRoundRect(
+                validityRect,
+                10f,
+                10f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = kit.withAlpha(primary, 20)
+                }
+            )
+            canvas.drawRoundRect(
+                validityRect,
+                10f,
+                10f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = accent
+                    strokeWidth = 2.4f
+                }
+            )
+            val validityPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = primary
+                typeface = Typeface.create(kit.sansTypeface, Typeface.BOLD)
+                textSize = 18.5f
+                textAlign = Paint.Align.CENTER
+            }
+            val validityBaseline = validityRect.centerY() - (validityPaint.descent() + validityPaint.ascent()) / 2f
+            kit.drawAutoFitText(
+                canvas = canvas,
+                text = "Valable jusqu'au : ${spec.expiryDate}",
+                x = validityRect.centerX(),
+                baselineY = validityBaseline,
+                maxWidth = validityRect.width() - 24f,
+                paint = validityPaint,
+                minTextSize = 10.5f
+            )
+        }
 
         // Mention discrète tout en bas
         val bottomNote = "Carte propriété de l'établissement${if (school.cityAddress.isNotBlank()) " • ${school.cityAddress}" else ""}"

@@ -154,6 +154,36 @@ class TeachersViewModel(
         }
     }
 
+    fun renewTeacherCard(teacher: TeacherEntity, issueDate: String, expiryDate: String) {
+        val school = uiState.value.school ?: return
+        viewModelScope.launch {
+            repository.renewTeacherCard(schoolId, teacher, issueDate, expiryDate)
+                .onSuccess {
+                    val refreshed = repository.getTeacherById(schoolId, teacher.id)
+                        ?: teacher.copy(issueDate = issueDate, expiryDate = expiryDate)
+                    val (recto, verso) = withContext(Dispatchers.Default) {
+                        cardRenderer.renderTeacherRecto(school, refreshed, clipRoundedCorners = true) to
+                            cardRenderer.renderTeacherVerso(school, refreshed, clipRoundedCorners = true)
+                    }
+                    _localState.update { state ->
+                        state.copy(
+                            selectedCardDetail = state.selectedCardDetail?.takeIf { it.teacher.id == teacher.id }?.copy(
+                                teacher = refreshed,
+                                rectoBitmap = recto,
+                                versoBitmap = verso
+                            ) ?: state.selectedCardDetail,
+                            statusMessage = "Carte professionnelle renouvelée — valable jusqu'au $expiryDate."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(statusMessage = err.message ?: "Impossible de renouveler la carte.")
+                    }
+                }
+        }
+    }
+
     fun exportSingleTeacherPdf(saveToDevice: ((File, String) -> Unit)? = null) {
         val detail = _localState.value.selectedCardDetail ?: return
         val school = uiState.value.school ?: return

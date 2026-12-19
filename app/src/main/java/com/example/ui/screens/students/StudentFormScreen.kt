@@ -74,6 +74,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.example.ui.components.CardValidityDateFields
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.ImageCropDialog
 import java.io.File
@@ -523,6 +524,14 @@ fun StudentFormScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("student_parent_contact_input")
+                        )
+
+                        CardValidityDateFields(
+                            issueDate = state.issueDate,
+                            expiryDate = state.expiryDate,
+                            validityYears = state.validityYears,
+                            onIssueDateChanged = viewModel::onIssueDateChanged,
+                            onExpiryDateChanged = viewModel::onExpiryDateChanged
                         )
                     }
                 }

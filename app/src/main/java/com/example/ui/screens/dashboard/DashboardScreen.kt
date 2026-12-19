@@ -302,6 +302,34 @@ fun DashboardScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiStatCard(
+                                title = "Cartes expirées",
+                                value = stats.expiredCardsCount.toString(),
+                                icon = Icons.Default.ErrorOutline,
+                                containerColor = StatusErrorContainer,
+                                contentColor = StatusError,
+                                subtitle = "${stats.expiredStudentCardsCount} élève(s) • ${stats.expiredTeacherCardsCount} ens.",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dashboard_expired_cards_kpi")
+                            )
+                            KpiStatCard(
+                                title = "Expirent bientôt (< 30 j)",
+                                value = stats.expiringSoonCardsCount.toString(),
+                                icon = Icons.Default.WarningAmber,
+                                containerColor = StatusWarningContainer,
+                                contentColor = StatusWarning,
+                                subtitle = "${stats.expiringSoonStudentCardsCount} élève(s) • ${stats.expiringSoonTeacherCardsCount} ens.",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("dashboard_expiring_soon_cards_kpi")
+                            )
+                        }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
@@ -345,6 +373,33 @@ fun DashboardScreen(
                                     containerColor = StatusWarningContainer,
                                     contentColor = StatusWarning,
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                KpiStatCard(
+                                    title = "Cartes expirées",
+                                    value = stats.expiredCardsCount.toString(),
+                                    icon = Icons.Default.ErrorOutline,
+                                    containerColor = StatusErrorContainer,
+                                    contentColor = StatusError,
+                                    subtitle = "${stats.expiredStudentCardsCount} él. • ${stats.expiredTeacherCardsCount} ens.",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("dashboard_expired_cards_kpi")
+                                )
+                                KpiStatCard(
+                                    title = "Expirent bientôt (< 30 j)",
+                                    value = stats.expiringSoonCardsCount.toString(),
+                                    icon = Icons.Default.WarningAmber,
+                                    containerColor = StatusWarningContainer,
+                                    contentColor = StatusWarning,
+                                    subtitle = "${stats.expiringSoonStudentCardsCount} él. • ${stats.expiringSoonTeacherCardsCount} ens.",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("dashboard_expiring_soon_cards_kpi")
                                 )
                             }
                         }

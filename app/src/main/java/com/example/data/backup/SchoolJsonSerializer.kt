@@ -2,6 +2,7 @@ package com.example.data.backup
 
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.CardTemplateType
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.SexUtils
@@ -45,7 +46,7 @@ object SchoolJsonSerializer {
         teacherPhotoZipEntries: Map<String, String>
     ): String {
         val root = JSONObject()
-        root.put("schemaVersion", 4)
+        root.put("schemaVersion", 5)
         root.put("app", "ScolarID")
         root.put("exportedAt", exportedAt)
         root.put("updatedAt", exportedAt)
@@ -71,6 +72,8 @@ object SchoolJsonSerializer {
             put("primaryColorHex", profile.primaryColorHex)
             put("accentColorHex", profile.accentColorHex)
             put("teacherAccentColorHex", profile.teacherAccentColorHex)
+            put("studentCardValidityYears", profile.studentCardValidityYears)
+            put("teacherCardValidityYears", profile.teacherCardValidityYears)
             put("isSetupComplete", profile.isSetupComplete)
             put("logoEntry", logoZipEntry ?: JSONObject.NULL)
             put("signatureEntry", signatureZipEntry ?: JSONObject.NULL)
@@ -101,6 +104,8 @@ object SchoolJsonSerializer {
                 put("matricule", student.matricule)
                 put("parentContact", student.parentContact)
                 put("sex", student.sex)
+                put("issueDate", student.issueDate)
+                put("expiryDate", student.expiryDate)
                 put("photoEntry", studentPhotoZipEntries[student.id] ?: JSONObject.NULL)
                 put("createdAt", student.createdAt)
                 put("updatedAt", student.updatedAt)
@@ -121,6 +126,8 @@ object SchoolJsonSerializer {
                 put("phone", teacher.phone)
                 put("sex", teacher.sex)
                 put("startDate", teacher.startDate)
+                put("issueDate", teacher.issueDate)
+                put("expiryDate", teacher.expiryDate)
                 put("photoEntry", teacherPhotoZipEntries[teacher.id] ?: JSONObject.NULL)
                 put("createdAt", teacher.createdAt)
                 put("updatedAt", teacher.updatedAt)
@@ -177,6 +184,14 @@ object SchoolJsonSerializer {
                 primaryColorHex = schoolObj.optString("primaryColorHex").ifBlank { "#0F2744" },
                 accentColorHex = schoolObj.optString("accentColorHex").ifBlank { "#D4AF37" },
                 teacherAccentColorHex = schoolObj.optString("teacherAccentColorHex").ifBlank { "#14532D" },
+                studentCardValidityYears = CardValidityUtils.clampValidityYears(
+                    schoolObj.optInt("studentCardValidityYears", CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS),
+                    CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+                ),
+                teacherCardValidityYears = CardValidityUtils.clampValidityYears(
+                    schoolObj.optInt("teacherCardValidityYears", CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS),
+                    CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+                ),
                 isSetupComplete = schoolObj.optBoolean("isSetupComplete", false),
                 updatedAt = schoolObj.optLong("updatedAt", exportedAt)
             )
@@ -213,6 +228,13 @@ object SchoolJsonSerializer {
                     if (!photoEntry.isNullOrBlank()) {
                         studentPhotoEntries[id] = photoEntry
                     }
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+                        issueDate = obj.optString("issueDate"),
+                        expiryDate = obj.optString("expiryDate"),
+                        createdAtMillis = createdAt,
+                        validityYears = profile.studentCardValidityYears
+                    )
                     students.add(
                         StudentEntity(
                             id = id,
@@ -225,7 +247,9 @@ object SchoolJsonSerializer {
                             parentContact = obj.optString("parentContact"),
                             sex = SexUtils.normalizeSex(obj.optString("sex")),
                             photoPath = null,
-                            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                            issueDate = resolvedIssue,
+                            expiryDate = resolvedExpiry,
+                            createdAt = createdAt,
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
                     )
@@ -244,6 +268,13 @@ object SchoolJsonSerializer {
                     if (!photoEntry.isNullOrBlank()) {
                         teacherPhotoEntries[id] = photoEntry
                     }
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+                        issueDate = obj.optString("issueDate"),
+                        expiryDate = obj.optString("expiryDate"),
+                        createdAtMillis = createdAt,
+                        validityYears = profile.teacherCardValidityYears
+                    )
                     teachers.add(
                         TeacherEntity(
                             id = id,
@@ -258,7 +289,9 @@ object SchoolJsonSerializer {
                             sex = SexUtils.normalizeSex(obj.optString("sex")),
                             startDate = obj.optString("startDate"),
                             photoPath = null,
-                            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                            issueDate = resolvedIssue,
+                            expiryDate = resolvedExpiry,
+                            createdAt = createdAt,
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
                     )

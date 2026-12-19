@@ -7,6 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.AcademicYearDefaults
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -19,7 +20,7 @@ import com.example.data.model.TeacherEntity
         StudentEntity::class,
         TeacherEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class ScolarIdDatabase : RoomDatabase() {
@@ -442,6 +443,127 @@ abstract class ScolarIdDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migration sans perte (v7 -> v8) : ajoute les durées de validité des cartes sur le profil école
+         * ainsi que les dates d'émission et de validité sur les élèves et les enseignants, puis calcule
+         * automatiquement les dates pour les fiches existantes à partir de createdAt (ou aujourd'hui).
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "studentCardValidityYears",
+                    "INTEGER NOT NULL DEFAULT 1"
+                )
+                addColumnIfMissing(
+                    db,
+                    "school_profiles",
+                    "teacherCardValidityYears",
+                    "INTEGER NOT NULL DEFAULT 2"
+                )
+                addColumnIfMissing(db, "students", "issueDate", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "students", "expiryDate", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "teachers", "issueDate", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "teachers", "expiryDate", "TEXT NOT NULL DEFAULT ''")
+
+                val nowMillis = System.currentTimeMillis()
+                backfillCardDates(
+                    db = db,
+                    tableName = "students",
+                    defaultValidityYears = CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+                    fallbackNowMillis = nowMillis
+                )
+                backfillCardDates(
+                    db = db,
+                    tableName = "teachers",
+                    defaultValidityYears = CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+                    fallbackNowMillis = nowMillis
+                )
+            }
+        }
+
+        val MIGRATION_6_8 = object : Migration(6, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_6_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        val MIGRATION_5_8 = object : Migration(5, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        val MIGRATION_4_8 = object : Migration(4, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        val MIGRATION_3_8 = object : Migration(3, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_8 = object : Migration(2, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_8 = object : Migration(1, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_7.migrate(db)
+                MIGRATION_7_8.migrate(db)
+            }
+        }
+
+        private fun backfillCardDates(
+            db: SupportSQLiteDatabase,
+            tableName: String,
+            defaultValidityYears: Int,
+            fallbackNowMillis: Long
+        ) {
+            val updates = mutableListOf<Triple<String, String, String>>()
+            db.query("SELECT `id`, `createdAt`, `issueDate`, `expiryDate` FROM `$tableName`")
+                .use { cursor ->
+                    val idIdx = cursor.getColumnIndex("id")
+                    val createdIdx = cursor.getColumnIndex("createdAt")
+                    val issueIdx = cursor.getColumnIndex("issueDate")
+                    val expiryIdx = cursor.getColumnIndex("expiryDate")
+                    while (cursor.moveToNext()) {
+                        if (idIdx < 0) continue
+                        val id = cursor.getString(idIdx)
+                        val createdAt = if (createdIdx >= 0) cursor.getLong(createdIdx) else 0L
+                        val existingIssue = if (issueIdx >= 0) cursor.getString(issueIdx).orEmpty() else ""
+                        val existingExpiry = if (expiryIdx >= 0) cursor.getString(expiryIdx).orEmpty() else ""
+                        if (existingIssue.isBlank() || existingExpiry.isBlank()) {
+                            val (issue, expiry) = CardValidityUtils.resolveDates(
+                                issueDate = existingIssue,
+                                expiryDate = existingExpiry,
+                                createdAtMillis = createdAt,
+                                validityYears = defaultValidityYears,
+                                fallbackNowMillis = fallbackNowMillis
+                            )
+                            updates.add(Triple(id, issue, expiry))
+                        }
+                    }
+                }
+            for ((id, issue, expiry) in updates) {
+                db.execSQL(
+                    "UPDATE `$tableName` SET `issueDate` = ?, `expiryDate` = ? WHERE `id` = ?",
+                    arrayOf<Any>(issue, expiry, id)
+                )
+            }
+        }
+
         private fun addColumnIfMissing(
             db: SupportSQLiteDatabase,
             tableName: String,
@@ -490,7 +612,14 @@ abstract class ScolarIdDatabase : RoomDatabase() {
                         MIGRATION_4_7,
                         MIGRATION_3_7,
                         MIGRATION_2_7,
-                        MIGRATION_1_7
+                        MIGRATION_1_7,
+                        MIGRATION_7_8,
+                        MIGRATION_6_8,
+                        MIGRATION_5_8,
+                        MIGRATION_4_8,
+                        MIGRATION_3_8,
+                        MIGRATION_2_8,
+                        MIGRATION_1_8
                     )
                     .build()
                     .also { INSTANCE = it }

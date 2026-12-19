@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -88,6 +89,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
@@ -97,6 +99,7 @@ import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupSummary
 import com.example.data.model.CardTemplateType
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.CountryCatalog
 import com.example.data.model.TeacherAccentColorPresets
@@ -593,6 +596,61 @@ fun SchoolSetupScreen(
                             placeholder = { Text(AcademicYearDefaults.defaultTeacherMatriculePrefix()) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Durées de validité des cartes (élèves : 1 an, enseignants : 2 ans par défaut)
+                    var studentYearsText by remember(profile.schoolId, profile.studentCardValidityYears) {
+                        mutableStateOf(profile.studentCardValidityYears.toString())
+                    }
+                    var teacherYearsText by remember(profile.schoolId, profile.teacherCardValidityYears) {
+                        mutableStateOf(profile.teacherCardValidityYears.toString())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = studentYearsText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(2)
+                                studentYearsText = digits
+                                val parsed = digits.toIntOrNull()
+                                if (parsed != null && parsed in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS) {
+                                    viewModel.updateProfile { it.copy(studentCardValidityYears = parsed) }
+                                }
+                            },
+                            label = { Text("Durée de validité des cartes élèves (années)") },
+                            placeholder = { Text("1") },
+                            singleLine = true,
+                            isError = studentYearsText.toIntOrNull()?.let {
+                                it !in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS
+                            } ?: true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("student_validity_years_input")
+                        )
+                        OutlinedTextField(
+                            value = teacherYearsText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(2)
+                                teacherYearsText = digits
+                                val parsed = digits.toIntOrNull()
+                                if (parsed != null && parsed in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS) {
+                                    viewModel.updateProfile { it.copy(teacherCardValidityYears = parsed) }
+                                }
+                            },
+                            label = { Text("Durée de validité des cartes enseignants (années)") },
+                            placeholder = { Text("2") },
+                            singleLine = true,
+                            isError = teacherYearsText.toIntOrNull()?.let {
+                                it !in CardValidityUtils.MIN_VALIDITY_YEARS..CardValidityUtils.MAX_VALIDITY_YEARS
+                            } ?: true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("teacher_validity_years_input")
                         )
                     }
 

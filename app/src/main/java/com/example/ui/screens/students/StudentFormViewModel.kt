@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AcademicYearDefaults
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
@@ -41,6 +42,12 @@ data class StudentFormUiState(
     val matriculePrefix: String = AcademicYearDefaults.defaultMatriculePrefix(),
     val parentContact: String = "",
     val sex: String = "",
+    val issueDate: String = CardValidityUtils.todayFormatted(),
+    val expiryDate: String = CardValidityUtils.computeExpiryDate(
+        CardValidityUtils.todayFormatted(),
+        CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+    ),
+    val validityYears: Int = CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
     val photoPath: String? = null,
     val pendingCropBitmap: Bitmap? = null,
     val isSaving: Boolean = false,
@@ -75,22 +82,35 @@ class StudentFormViewModel(
             schoolProfile = repository.getSchoolProfile(schoolId)
             val prefix = schoolProfile?.matriculePrefix?.ifBlank { AcademicYearDefaults.defaultMatriculePrefix() }
                 ?: AcademicYearDefaults.defaultMatriculePrefix()
-            _uiState.update { it.copy(matriculePrefix = prefix) }
-
-            repository.observeClassrooms(schoolId).collect { classes ->
-                _uiState.update { state ->
-                    val chosenId = state.selectedClassroomId?.takeIf { id -> classes.any { it.id == id } }
-                        ?: classes.firstOrNull()?.id
-                    state.copy(classrooms = classes, selectedClassroomId = chosenId)
+            val validityYears = CardValidityUtils.clampValidityYears(
+                schoolProfile?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+                CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+            )
+            _uiState.update { state ->
+                val defaultIssue = if (CardValidityUtils.isValidDateString(state.issueDate)) state.issueDate else CardValidityUtils.todayFormatted()
+                val updatedExpiry = if (!state.isEditMode) {
+                    CardValidityUtils.computeExpiryDate(defaultIssue, validityYears)
+                } else {
+                    state.expiryDate
                 }
+                state.copy(
+                    matriculePrefix = prefix,
+                    validityYears = validityYears,
+                    issueDate = defaultIssue,
+                    expiryDate = updatedExpiry
+                )
             }
-        }
 
-        viewModelScope.launch {
             if (!editingStudentId.isNullOrBlank()) {
                 val student = repository.getStudentById(schoolId, editingStudentId)
                 if (student != null) {
                     existingCreatedAt = student.createdAt
+                    val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+                        issueDate = student.issueDate,
+                        expiryDate = student.expiryDate,
+                        createdAtMillis = student.createdAt,
+                        validityYears = validityYears
+                    )
                     _uiState.update {
                         it.copy(
                             studentId = student.id,
@@ -102,12 +122,22 @@ class StudentFormViewModel(
                             autoMatriculeEnabled = false,
                             parentContact = student.parentContact,
                             sex = student.sex,
+                            issueDate = resolvedIssue,
+                            expiryDate = resolvedExpiry,
                             photoPath = student.photoPath
                         )
                     }
                 }
             } else {
                 regenerateMatricule()
+            }
+
+            repository.observeClassrooms(schoolId).collect { classes ->
+                _uiState.update { state ->
+                    val chosenId = state.selectedClassroomId?.takeIf { id -> classes.any { it.id == id } }
+                        ?: classes.firstOrNull()?.id
+                    state.copy(classrooms = classes, selectedClassroomId = chosenId)
+                }
             }
         }
     }
@@ -118,6 +148,19 @@ class StudentFormViewModel(
     fun onClassroomSelected(id: String) = _uiState.update { it.copy(selectedClassroomId = id, errorMessage = null) }
     fun onParentContactChanged(value: String) = _uiState.update { it.copy(parentContact = value, errorMessage = null) }
     fun onSexChanged(value: String) = _uiState.update { it.copy(sex = value, errorMessage = null) }
+
+    fun onIssueDateChanged(value: String) {
+        _uiState.update { state ->
+            val newExpiry = if (CardValidityUtils.isValidDateString(value)) {
+                CardValidityUtils.computeExpiryDate(value, state.validityYears)
+            } else {
+                state.expiryDate
+            }
+            state.copy(issueDate = value, expiryDate = newExpiry, errorMessage = null)
+        }
+    }
+
+    fun onExpiryDateChanged(value: String) = _uiState.update { it.copy(expiryDate = value, errorMessage = null) }
 
     fun onMatriculeChanged(value: String) {
         _uiState.update { it.copy(matricule = value, autoMatriculeEnabled = false, errorMessage = null) }
@@ -182,6 +225,14 @@ class StudentFormViewModel(
             _uiState.update { it.copy(errorMessage = "Veuillez sélectionner une classe.") }
             return
         }
+        if (!CardValidityUtils.isValidDateString(state.issueDate)) {
+            _uiState.update { it.copy(errorMessage = "La date d'émission doit être au format JJ/MM/AAAA.") }
+            return
+        }
+        if (!CardValidityUtils.isValidDateString(state.expiryDate)) {
+            _uiState.update { it.copy(errorMessage = "La date de validité doit être au format JJ/MM/AAAA.") }
+            return
+        }
         val classroomName = state.classrooms.firstOrNull { it.id == classId }?.name.orEmpty()
         val student = StudentEntity(
             id = state.studentId,
@@ -194,6 +245,8 @@ class StudentFormViewModel(
             parentContact = state.parentContact,
             sex = state.sex,
             photoPath = state.photoPath,
+            issueDate = state.issueDate.trim(),
+            expiryDate = state.expiryDate.trim(),
             createdAt = existingCreatedAt
         )
 
@@ -263,6 +316,7 @@ class StudentFormViewModel(
     }
 
     fun resetForAnotherStudent() {
+        val today = CardValidityUtils.todayFormatted()
         _uiState.update { state ->
             state.copy(
                 isEditMode = false,
@@ -272,6 +326,8 @@ class StudentFormViewModel(
                 birthDateAndPlace = "",
                 parentContact = "",
                 sex = "",
+                issueDate = today,
+                expiryDate = CardValidityUtils.computeExpiryDate(today, state.validityYears),
                 photoPath = null,
                 autoMatriculeEnabled = true,
                 generatedPreview = null,

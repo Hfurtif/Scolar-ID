@@ -74,6 +74,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.data.model.TeacherRolePresets
+import com.example.ui.components.CardValidityDateFields
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.ImageCropDialog
 import java.io.File
@@ -552,6 +553,14 @@ fun TeacherFormScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("teacher_start_date_input")
+                        )
+
+                        CardValidityDateFields(
+                            issueDate = state.issueDate,
+                            expiryDate = state.expiryDate,
+                            validityYears = state.validityYears,
+                            onIssueDateChanged = viewModel::onIssueDateChanged,
+                            onExpiryDateChanged = viewModel::onExpiryDateChanged
                         )
                     }
                 }

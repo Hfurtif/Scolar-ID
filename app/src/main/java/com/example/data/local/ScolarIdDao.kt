@@ -97,6 +97,24 @@ interface ScolarIdDao {
     @Update
     suspend fun updateStudent(student: StudentEntity)
 
+    @Query("UPDATE students SET issueDate = :issueDate, expiryDate = :expiryDate, updatedAt = :updatedAt WHERE schoolId = :schoolId AND id = :studentId")
+    suspend fun updateStudentCardDates(
+        schoolId: String,
+        studentId: String,
+        issueDate: String,
+        expiryDate: String,
+        updatedAt: Long
+    )
+
+    @Query("UPDATE students SET issueDate = :issueDate, expiryDate = :expiryDate, updatedAt = :updatedAt WHERE schoolId = :schoolId AND classroomId = :classroomId")
+    suspend fun updateClassroomStudentsCardDates(
+        schoolId: String,
+        classroomId: String,
+        issueDate: String,
+        expiryDate: String,
+        updatedAt: Long
+    ): Int
+
     @Query("DELETE FROM students WHERE id = :studentId AND schoolId = :schoolId")
     suspend fun deleteStudent(schoolId: String, studentId: String)
 
@@ -133,6 +151,15 @@ interface ScolarIdDao {
 
     @Update
     suspend fun updateTeacher(teacher: TeacherEntity)
+
+    @Query("UPDATE teachers SET issueDate = :issueDate, expiryDate = :expiryDate, updatedAt = :updatedAt WHERE schoolId = :schoolId AND id = :teacherId")
+    suspend fun updateTeacherCardDates(
+        schoolId: String,
+        teacherId: String,
+        issueDate: String,
+        expiryDate: String,
+        updatedAt: Long
+    )
 
     @Query("DELETE FROM teachers WHERE id = :teacherId AND schoolId = :schoolId")
     suspend fun deleteTeacher(schoolId: String, teacherId: String)

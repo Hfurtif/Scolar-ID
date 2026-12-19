@@ -3,6 +3,7 @@ package com.example.domain.card
 import android.content.Context
 import android.graphics.Bitmap
 import com.example.data.model.CardTemplateType
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
@@ -83,12 +84,23 @@ class CardBitmapRenderer(context: Context) {
         classroomName: String
     ): CardRenderSpec {
         val upperLast = student.lastName.uppercase(Locale.FRENCH)
+        val validityYears = CardValidityUtils.clampValidityYears(
+            school.studentCardValidityYears,
+            CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+        )
+        val (_, effectiveExpiry) = CardValidityUtils.resolveDates(
+            issueDate = student.issueDate,
+            expiryDate = student.expiryDate,
+            createdAtMillis = student.createdAt,
+            validityYears = validityYears
+        )
         return CardRenderSpec(
             isTeacher = false,
             accentColorHex = school.accentColorHex,
             photoPath = student.photoPath,
-            qrContent = "MATRICULE:${student.matricule}|NOM:${student.lastName} ${student.firstName}|ECOLE:${school.name}",
+            qrContent = "MATRICULE:${student.matricule}|NOM:${student.lastName} ${student.firstName}|ECOLE:${school.name}|VALIDE_JUSQU_AU:$effectiveExpiry",
             cardTitle = "CARTE D'IDENTITÉ SCOLAIRE",
+            expiryDate = effectiveExpiry,
             rectoFields = listOf(
                 CardField("Nom", CardFieldKind.TextValue(upperLast, isBold = true)),
                 CardField("Prénom", CardFieldKind.TextValue(student.firstName, isBold = true)),
@@ -114,6 +126,16 @@ class CardBitmapRenderer(context: Context) {
         val upperLast = teacher.lastName.uppercase(Locale.FRENCH)
         val roleText = teacher.role.ifBlank { "Enseignant" }
         val subjectsText = teacher.subjects.ifBlank { "Toutes matières / Administration" }
+        val validityYears = CardValidityUtils.clampValidityYears(
+            school.teacherCardValidityYears,
+            CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+        )
+        val (_, effectiveExpiry) = CardValidityUtils.resolveDates(
+            issueDate = teacher.issueDate,
+            expiryDate = teacher.expiryDate,
+            createdAtMillis = teacher.createdAt,
+            validityYears = validityYears
+        )
         val fourthVerso = if (teacher.startDate.isNotBlank()) {
             CardField("En service depuis", CardFieldKind.TextValue(teacher.startDate, isBold = true))
         } else {
@@ -123,8 +145,9 @@ class CardBitmapRenderer(context: Context) {
             isTeacher = true,
             accentColorHex = school.teacherAccentColorHex.ifBlank { "#14532D" },
             photoPath = teacher.photoPath,
-            qrContent = "MATRICULE:${teacher.matricule}|NOM:${teacher.lastName} ${teacher.firstName}|FONCTION:$roleText|ECOLE:${school.name}",
+            qrContent = "MATRICULE:${teacher.matricule}|NOM:${teacher.lastName} ${teacher.firstName}|FONCTION:$roleText|ECOLE:${school.name}|VALIDE_JUSQU_AU:$effectiveExpiry",
             cardTitle = "CARTE PROFESSIONNELLE",
+            expiryDate = effectiveExpiry,
             rectoFields = listOf(
                 CardField("Nom", CardFieldKind.TextValue(upperLast, isBold = true)),
                 CardField("Prénom", CardFieldKind.TextValue(teacher.firstName, isBold = true)),

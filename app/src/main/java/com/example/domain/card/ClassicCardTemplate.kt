@@ -364,6 +364,45 @@ internal class ClassicCardTemplate(private val kit: CardDrawToolkit) {
             curTop += rowH + rowGap
         }
 
+        // Date de validité sous les champs du verso
+        if (spec.expiryDate.isNotBlank()) {
+            val validityRect = RectF(leftX, 502f, leftX + rowTotalW, 550f)
+            canvas.drawRoundRect(
+                validityRect,
+                10f,
+                10f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = kit.withAlpha(primary, 20)
+                }
+            )
+            canvas.drawRoundRect(
+                validityRect,
+                10f,
+                10f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = accent
+                    strokeWidth = 2.4f
+                }
+            )
+            val validityPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = primary
+                typeface = Typeface.create(kit.sansTypeface, Typeface.BOLD)
+                textSize = 19.5f
+                textAlign = Paint.Align.CENTER
+            }
+            val validityBaseline = validityRect.centerY() - (validityPaint.descent() + validityPaint.ascent()) / 2f
+            kit.drawAutoFitText(
+                canvas = canvas,
+                text = "Valable jusqu'au : ${spec.expiryDate}",
+                x = validityRect.centerX(),
+                baselineY = validityBaseline,
+                maxWidth = validityRect.width() - 28f,
+                paint = validityPaint,
+                minTextSize = 11f
+            )
+        }
+
         // Boîte « SIGNATURE DE LA DIRECTION » à droite
         kit.drawSignatureBox(
             canvas = canvas,

@@ -157,6 +157,55 @@ class ClassCardsViewModel(
         }
     }
 
+    fun renewStudentCard(student: StudentEntity, issueDate: String, expiryDate: String) {
+        val school = uiState.value.school ?: return
+        val className = uiState.value.classroom?.name.orEmpty()
+        viewModelScope.launch {
+            repository.renewStudentCard(schoolId, student, issueDate, expiryDate)
+                .onSuccess {
+                    val refreshed = repository.getStudentById(schoolId, student.id)
+                        ?: student.copy(issueDate = issueDate, expiryDate = expiryDate)
+                    val (recto, verso) = withContext(Dispatchers.Default) {
+                        cardRenderer.renderRecto(school, refreshed, className, true) to
+                            cardRenderer.renderVerso(school, refreshed, className, true)
+                    }
+                    _localState.update { state ->
+                        state.copy(
+                            selectedCardDetail = state.selectedCardDetail?.takeIf { it.student.id == student.id }?.copy(
+                                student = refreshed,
+                                rectoBitmap = recto,
+                                versoBitmap = verso
+                            ) ?: state.selectedCardDetail,
+                            statusMessage = "Carte renouvelée — valable jusqu'au $expiryDate."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(statusMessage = err.message ?: "Impossible de renouveler la carte.")
+                    }
+                }
+        }
+    }
+
+    fun updateClassroomIssueDate(issueDate: String, expiryDate: String) {
+        viewModelScope.launch {
+            repository.updateClassroomCardDates(schoolId, classroomId, issueDate, expiryDate)
+                .onSuccess { updatedCount ->
+                    _localState.update {
+                        it.copy(
+                            statusMessage = "Dates mises à jour pour $updatedCount élève(s) — valables jusqu'au $expiryDate."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _localState.update {
+                        it.copy(statusMessage = err.message ?: "Impossible de mettre à jour les dates de la classe.")
+                    }
+                }
+        }
+    }
+
     fun exportSingleStudentPdf(saveToDevice: ((File, String) -> Unit)? = null) {
         val detail = _localState.value.selectedCardDetail ?: return
         val school = uiState.value.school ?: return

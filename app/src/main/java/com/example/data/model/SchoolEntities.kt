@@ -34,6 +34,8 @@ data class SchoolProfileEntity(
     val primaryColorHex: String = "#0F2744",
     val accentColorHex: String = "#D4AF37",
     val teacherAccentColorHex: String = "#14532D",
+    val studentCardValidityYears: Int = CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+    val teacherCardValidityYears: Int = CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
     val isSetupComplete: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -77,6 +79,8 @@ data class StudentEntity(
     val parentContact: String,
     val sex: String = "",
     val photoPath: String? = null,
+    val issueDate: String = "",
+    val expiryDate: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -116,6 +120,8 @@ data class TeacherEntity(
     val sex: String = "",
     val startDate: String = "",
     val photoPath: String? = null,
+    val issueDate: String = "",
+    val expiryDate: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {

@@ -119,8 +119,18 @@ data class DashboardStats(
     val totalGirls: Int = 0,
     val totalTeachers: Int = 0,
     val completeTeacherCardsCount: Int = 0,
-    val incompleteTeacherCardsCount: Int = 0
-)
+    val incompleteTeacherCardsCount: Int = 0,
+    val expiredStudentCardsCount: Int = 0,
+    val expiredTeacherCardsCount: Int = 0,
+    val expiringSoonStudentCardsCount: Int = 0,
+    val expiringSoonTeacherCardsCount: Int = 0
+) {
+    val expiredCardsCount: Int
+        get() = expiredStudentCardsCount + expiredTeacherCardsCount
+
+    val expiringSoonCardsCount: Int
+        get() = expiringSoonStudentCardsCount + expiringSoonTeacherCardsCount
+}
 
 enum class BackupRestoreMode {
     REPLACE,

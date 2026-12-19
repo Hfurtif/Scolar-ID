@@ -9,6 +9,8 @@ import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupRestoreResult
 import com.example.data.model.BackupSummary
+import com.example.data.model.CardValidityStatus
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.ClassroomSummary
 import com.example.data.model.DashboardStats
@@ -444,12 +446,52 @@ class SchoolRepository(
 
     fun observeDashboardStats(schoolId: String): Flow<DashboardStats> {
         return combine(
+            dao.observeSchoolProfile(schoolId),
             dao.observeClassrooms(schoolId),
             dao.observeStudentsBySchool(schoolId),
             dao.observeTeachersBySchool(schoolId)
-        ) { classrooms, students, teachers ->
+        ) { profile, classrooms, students, teachers ->
             val generated = students.count { it.isCardComplete }
             val completeTeachers = teachers.count { it.isCardComplete }
+            val studentYears = CardValidityUtils.clampValidityYears(
+                profile?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+                CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+            )
+            val teacherYears = CardValidityUtils.clampValidityYears(
+                profile?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+                CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+            )
+            val nowCal = java.util.Calendar.getInstance()
+            var expiredStudents = 0
+            var expiringSoonStudents = 0
+            for (st in students) {
+                val (_, expiry) = CardValidityUtils.resolveDates(
+                    issueDate = st.issueDate,
+                    expiryDate = st.expiryDate,
+                    createdAtMillis = st.createdAt,
+                    validityYears = studentYears
+                )
+                when (CardValidityUtils.getValidityStatus(expiry, nowCal)) {
+                    CardValidityStatus.EXPIRED -> expiredStudents++
+                    CardValidityStatus.EXPIRING_SOON -> expiringSoonStudents++
+                    else -> Unit
+                }
+            }
+            var expiredTeachers = 0
+            var expiringSoonTeachers = 0
+            for (teacher in teachers) {
+                val (_, expiry) = CardValidityUtils.resolveDates(
+                    issueDate = teacher.issueDate,
+                    expiryDate = teacher.expiryDate,
+                    createdAtMillis = teacher.createdAt,
+                    validityYears = teacherYears
+                )
+                when (CardValidityUtils.getValidityStatus(expiry, nowCal)) {
+                    CardValidityStatus.EXPIRED -> expiredTeachers++
+                    CardValidityStatus.EXPIRING_SOON -> expiringSoonTeachers++
+                    else -> Unit
+                }
+            }
             DashboardStats(
                 totalStudents = students.size,
                 totalClasses = classrooms.size,
@@ -459,7 +501,11 @@ class SchoolRepository(
                 totalGirls = students.count { it.sex.equals("F", ignoreCase = true) },
                 totalTeachers = teachers.size,
                 completeTeacherCardsCount = completeTeachers,
-                incompleteTeacherCardsCount = teachers.size - completeTeachers
+                incompleteTeacherCardsCount = teachers.size - completeTeachers,
+                expiredStudentCardsCount = expiredStudents,
+                expiredTeacherCardsCount = expiredTeachers,
+                expiringSoonStudentCardsCount = expiringSoonStudents,
+                expiringSoonTeacherCardsCount = expiringSoonTeachers
             )
         }
     }
@@ -584,6 +630,19 @@ class SchoolRepository(
         }
 
         val now = System.currentTimeMillis()
+        val profile = dao.getSchoolProfile(student.schoolId)
+        val validityYears = CardValidityUtils.clampValidityYears(
+            profile?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+        )
+        val createdAt = existing?.createdAt ?: now
+        val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+            issueDate = student.issueDate,
+            expiryDate = student.expiryDate,
+            createdAtMillis = if (existing == null) now else createdAt,
+            validityYears = validityYears,
+            fallbackNowMillis = now
+        )
         val studentId = existing?.id ?: student.id.ifBlank { UUID.randomUUID().toString() }
         val normalized = student.copy(
             id = studentId,
@@ -593,7 +652,9 @@ class SchoolRepository(
             matricule = cleanMatricule,
             parentContact = cleanParent,
             sex = SexUtils.normalizeSex(student.sex),
-            createdAt = existing?.createdAt ?: now,
+            issueDate = resolvedIssue,
+            expiryDate = resolvedExpiry,
+            createdAt = createdAt,
             updatedAt = now
         )
 
@@ -604,6 +665,53 @@ class SchoolRepository(
         }
         onLocalDataMutated()
         return Result.success(normalized.id)
+    }
+
+    suspend fun renewStudentCard(
+        schoolId: String,
+        student: StudentEntity,
+        issueDate: String,
+        expiryDate: String
+    ): Result<Unit> {
+        if (student.schoolId != schoolId) {
+            return Result.failure(SecurityException("Accès refusé à cet élève."))
+        }
+        if (!CardValidityUtils.isValidDateString(issueDate) || !CardValidityUtils.isValidDateString(expiryDate)) {
+            return Result.failure(IllegalArgumentException("Format de date invalide (attendu : JJ/MM/AAAA)."))
+        }
+        val now = System.currentTimeMillis()
+        dao.updateStudentCardDates(
+            schoolId = schoolId,
+            studentId = student.id,
+            issueDate = issueDate.trim(),
+            expiryDate = expiryDate.trim(),
+            updatedAt = now
+        )
+        onLocalDataMutated()
+        return Result.success(Unit)
+    }
+
+    suspend fun updateClassroomCardDates(
+        schoolId: String,
+        classroomId: String,
+        issueDate: String,
+        expiryDate: String
+    ): Result<Int> {
+        if (!CardValidityUtils.isValidDateString(issueDate) || !CardValidityUtils.isValidDateString(expiryDate)) {
+            return Result.failure(IllegalArgumentException("Format de date invalide (attendu : JJ/MM/AAAA)."))
+        }
+        val now = System.currentTimeMillis()
+        val updatedCount = dao.updateClassroomStudentsCardDates(
+            schoolId = schoolId,
+            classroomId = classroomId,
+            issueDate = issueDate.trim(),
+            expiryDate = expiryDate.trim(),
+            updatedAt = now
+        )
+        if (updatedCount > 0) {
+            onLocalDataMutated()
+        }
+        return Result.success(updatedCount)
     }
 
     suspend fun deleteStudent(schoolId: String, student: StudentEntity) {
@@ -625,11 +733,17 @@ class SchoolRepository(
 
         val profile = dao.getSchoolProfile(schoolId)
         val prefix = (profile?.matriculePrefix ?: AcademicYearDefaults.defaultMatriculePrefix()).trim()
+        val validityYears = CardValidityUtils.clampValidityYears(
+            profile?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+        )
         val existingMatricules = getAllExistingMatricules(schoolId).toMutableSet()
         val batchSeen = mutableSetOf<String>()
         val toInsert = mutableListOf<StudentEntity>()
         val toUpdate = mutableListOf<StudentEntity>()
         val now = System.currentTimeMillis()
+        val todayIssue = CardValidityUtils.formatDate(now)
+        val todayExpiry = CardValidityUtils.computeExpiryDate(todayIssue, validityYears)
         var autoCounter = existingMatricules.size + 1
 
         for (candidate in candidates) {
@@ -658,6 +772,13 @@ class SchoolRepository(
                     }
                     existingMatricules.add(targetMat)
                     val cleanSex = SexUtils.normalizeSex(candidate.sex)
+                    val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+                        issueDate = current.issueDate,
+                        expiryDate = current.expiryDate,
+                        createdAtMillis = current.createdAt,
+                        validityYears = validityYears,
+                        fallbackNowMillis = now
+                    )
                     toUpdate.add(
                         current.copy(
                             classroomId = classroomId,
@@ -667,6 +788,8 @@ class SchoolRepository(
                             matricule = targetMat,
                             parentContact = candidate.parentContact.trim().ifBlank { current.parentContact },
                             sex = cleanSex.ifBlank { current.sex },
+                            issueDate = resolvedIssue,
+                            expiryDate = resolvedExpiry,
                             updatedAt = now
                         )
                     )
@@ -699,6 +822,8 @@ class SchoolRepository(
                     matricule = mat,
                     parentContact = candidate.parentContact.trim(),
                     sex = SexUtils.normalizeSex(candidate.sex),
+                    issueDate = todayIssue,
+                    expiryDate = todayExpiry,
                     createdAt = now,
                     updatedAt = now
                 )
@@ -816,6 +941,19 @@ class SchoolRepository(
         }
 
         val now = System.currentTimeMillis()
+        val profile = dao.getSchoolProfile(teacher.schoolId)
+        val validityYears = CardValidityUtils.clampValidityYears(
+            profile?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+        )
+        val createdAt = existing?.createdAt ?: now
+        val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+            issueDate = teacher.issueDate,
+            expiryDate = teacher.expiryDate,
+            createdAtMillis = if (existing == null) now else createdAt,
+            validityYears = validityYears,
+            fallbackNowMillis = now
+        )
         val teacherId = existing?.id ?: teacher.id.ifBlank { UUID.randomUUID().toString() }
         val normalized = teacher.copy(
             id = teacherId,
@@ -828,7 +966,9 @@ class SchoolRepository(
             phone = teacher.phone.trim(),
             sex = SexUtils.normalizeSex(teacher.sex),
             startDate = teacher.startDate.trim(),
-            createdAt = existing?.createdAt ?: now,
+            issueDate = resolvedIssue,
+            expiryDate = resolvedExpiry,
+            createdAt = createdAt,
             updatedAt = now
         )
 
@@ -839,6 +979,30 @@ class SchoolRepository(
         }
         onLocalDataMutated()
         return Result.success(normalized.id)
+    }
+
+    suspend fun renewTeacherCard(
+        schoolId: String,
+        teacher: TeacherEntity,
+        issueDate: String,
+        expiryDate: String
+    ): Result<Unit> {
+        if (teacher.schoolId != schoolId) {
+            return Result.failure(SecurityException("Accès refusé à cet enseignant."))
+        }
+        if (!CardValidityUtils.isValidDateString(issueDate) || !CardValidityUtils.isValidDateString(expiryDate)) {
+            return Result.failure(IllegalArgumentException("Format de date invalide (attendu : JJ/MM/AAAA)."))
+        }
+        val now = System.currentTimeMillis()
+        dao.updateTeacherCardDates(
+            schoolId = schoolId,
+            teacherId = teacher.id,
+            issueDate = issueDate.trim(),
+            expiryDate = expiryDate.trim(),
+            updatedAt = now
+        )
+        onLocalDataMutated()
+        return Result.success(Unit)
     }
 
     suspend fun deleteTeacher(schoolId: String, teacher: TeacherEntity) {
@@ -859,11 +1023,17 @@ class SchoolRepository(
 
         val profile = dao.getSchoolProfile(schoolId)
         val prefix = (profile?.teacherMatriculePrefix ?: AcademicYearDefaults.defaultTeacherMatriculePrefix()).trim()
+        val validityYears = CardValidityUtils.clampValidityYears(
+            profile?.teacherCardValidityYears ?: CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_TEACHER_VALIDITY_YEARS
+        )
         val existingMatricules = getAllExistingTeacherMatricules(schoolId).toMutableSet()
         val batchSeen = mutableSetOf<String>()
         val toInsert = mutableListOf<TeacherEntity>()
         val toUpdate = mutableListOf<TeacherEntity>()
         val now = System.currentTimeMillis()
+        val todayIssue = CardValidityUtils.formatDate(now)
+        val todayExpiry = CardValidityUtils.computeExpiryDate(todayIssue, validityYears)
         var autoCounter = existingMatricules.size + 1
 
         for (candidate in candidates) {
@@ -892,6 +1062,13 @@ class SchoolRepository(
                     }
                     existingMatricules.add(targetMat)
                     val cleanSex = SexUtils.normalizeSex(candidate.sex)
+                    val (resolvedIssue, resolvedExpiry) = CardValidityUtils.resolveDates(
+                        issueDate = current.issueDate,
+                        expiryDate = current.expiryDate,
+                        createdAtMillis = current.createdAt,
+                        validityYears = validityYears,
+                        fallbackNowMillis = now
+                    )
                     toUpdate.add(
                         current.copy(
                             lastName = cleanLast.ifBlank { current.lastName },
@@ -903,6 +1080,8 @@ class SchoolRepository(
                             phone = candidate.parentContact.trim().ifBlank { current.phone },
                             sex = cleanSex.ifBlank { current.sex },
                             startDate = candidate.startDate.trim().ifBlank { current.startDate },
+                            issueDate = resolvedIssue,
+                            expiryDate = resolvedExpiry,
                             updatedAt = now
                         )
                     )
@@ -937,6 +1116,8 @@ class SchoolRepository(
                     phone = candidate.parentContact.trim(),
                     sex = SexUtils.normalizeSex(candidate.sex),
                     startDate = candidate.startDate.trim(),
+                    issueDate = todayIssue,
+                    expiryDate = todayExpiry,
                     createdAt = now,
                     updatedAt = now
                 )

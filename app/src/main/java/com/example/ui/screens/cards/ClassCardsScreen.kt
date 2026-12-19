@@ -29,7 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -83,8 +85,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.CardValidityUtils
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.model.StudentEntity
+import com.example.ui.components.CardDateEditDialog
+import com.example.ui.components.CardValidityStatusBadge
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.StatusWarning
@@ -107,6 +112,8 @@ fun ClassCardsScreen(
 
     var pendingFileToSave by remember { mutableStateOf<File?>(null) }
     var showExportClassOptions by remember { mutableStateOf(false) }
+    var showClassIssueDateDialog by remember { mutableStateOf(false) }
+    var studentToRenew by remember { mutableStateOf<StudentEntity?>(null) }
     var confirmDeleteStudent by remember { mutableStateOf<StudentEntity?>(null) }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
@@ -158,6 +165,45 @@ fun ClassCardsScreen(
             },
             confirmButton = {
                 Button(onClick = viewModel::dismissBatchPhotoReport) { Text("OK") }
+            }
+        )
+    }
+
+    // Renouvellement individuel d'une carte élève (ne modifie aucun autre champ)
+    if (studentToRenew != null) {
+        val target = studentToRenew!!
+        val validityYears = CardValidityUtils.clampValidityYears(
+            state.school?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+        )
+        CardDateEditDialog(
+            title = "Renouveler la carte",
+            subtitle = "Nouvelle date d'émission pour ${target.lastName} ${target.firstName}. Les autres informations ne seront pas modifiées.",
+            confirmLabel = "Renouveler",
+            validityYears = validityYears,
+            onDismiss = { studentToRenew = null },
+            onConfirm = { newIssue, newExpiry ->
+                viewModel.renewStudentCard(target, newIssue, newExpiry)
+                studentToRenew = null
+            }
+        )
+    }
+
+    // Modification de la date d'émission pour toute la classe
+    if (showClassIssueDateDialog) {
+        val validityYears = CardValidityUtils.clampValidityYears(
+            state.school?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+            CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+        )
+        CardDateEditDialog(
+            title = "Date d'émission (classe)",
+            subtitle = "Applique cette date d'émission et recalcule la date de validité pour tous les élèves (${state.allStudents.size}) de la classe.",
+            confirmLabel = "Appliquer à la classe",
+            validityYears = validityYears,
+            onDismiss = { showClassIssueDateDialog = false },
+            onConfirm = { newIssue, newExpiry ->
+                viewModel.updateClassroomIssueDate(newIssue, newExpiry)
+                showClassIssueDateDialog = false
             }
         )
     }
@@ -290,6 +336,27 @@ fun ClassCardsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val detailValidityYears = CardValidityUtils.clampValidityYears(
+                                state.school?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+                                CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+                            )
+                            val (detailIssue, detailExpiry) = CardValidityUtils.resolveDates(
+                                issueDate = detail.student.issueDate,
+                                expiryDate = detail.student.expiryDate,
+                                createdAtMillis = detail.student.createdAt,
+                                validityYears = detailValidityYears
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Émise : $detailIssue • Valable : $detailExpiry",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                CardValidityStatusBadge(expiryDate = detailExpiry)
+                            }
                         }
                         IconButton(onClick = viewModel::dismissStudentDetail) {
                             Icon(Icons.Default.Close, contentDescription = "Fermer l'aperçu")
@@ -337,6 +404,17 @@ fun ClassCardsScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("PNG")
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { studentToRenew = detail.student },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("renew_student_card_button")
+                    ) {
+                        Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Renouveler la carte")
                     }
 
                     Row(
@@ -476,6 +554,15 @@ fun ClassCardsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Photos en lot")
                     }
+                    OutlinedButton(
+                        onClick = { showClassIssueDateDialog = true },
+                        enabled = state.allStudents.isNotEmpty(),
+                        modifier = Modifier.testTag("class_issue_date_button")
+                    ) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Date d'émission (classe)")
+                    }
                     Button(
                         onClick = { showExportClassOptions = true },
                         enabled = state.allStudents.isNotEmpty(),
@@ -580,6 +667,17 @@ private fun StudentCardGridItem(
                 }
             }
 
+            val itemValidityYears = CardValidityUtils.clampValidityYears(
+                school?.studentCardValidityYears ?: CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS,
+                CardValidityUtils.DEFAULT_STUDENT_VALIDITY_YEARS
+            )
+            val (_, itemExpiry) = CardValidityUtils.resolveDates(
+                issueDate = student.issueDate,
+                expiryDate = student.expiryDate,
+                createdAtMillis = student.createdAt,
+                validityYears = itemValidityYears
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -598,27 +696,38 @@ private fun StudentCardGridItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = "Valable jusqu'au : $itemExpiry",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                if (!student.isCardComplete) {
-                    val missingInfoOnly = !student.photoPath.isNullOrBlank()
-                    val badgeLabel = when {
-                        missingInfoOnly -> "Carte incomplète"
-                        student.lastName.isBlank() ||
-                            student.firstName.isBlank() ||
-                            student.birthDateAndPlace.isBlank() ||
-                            student.parentContact.isBlank() -> "Carte incomplète"
-                        else -> "Photo manquante"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = StatusWarningContainer
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusWarning,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CardValidityStatusBadge(expiryDate = itemExpiry)
+                    if (!student.isCardComplete) {
+                        val missingInfoOnly = !student.photoPath.isNullOrBlank()
+                        val badgeLabel = when {
+                            missingInfoOnly -> "Carte incomplète"
+                            student.lastName.isBlank() ||
+                                student.firstName.isBlank() ||
+                                student.birthDateAndPlace.isBlank() ||
+                                student.parentContact.isBlank() -> "Carte incomplète"
+                            else -> "Photo manquante"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = StatusWarningContainer
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusWarning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
