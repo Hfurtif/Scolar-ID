@@ -35,6 +35,8 @@ zxingCore = "3.5.3"
 pdfboxAndroid = "2.0.27.0"
 playServicesAuth = "21.3.0"
 workRuntimeKtx = "2.10.1"
+biometric = "1.1.0"
+zip4j = "2.11.5"
 
 
 [libraries]
@@ -80,6 +82,8 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCo
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntimeKtx" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
+zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 
 
 [plugins]

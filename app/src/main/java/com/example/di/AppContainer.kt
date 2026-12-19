@@ -10,6 +10,7 @@ import com.example.data.repository.SchoolRepository
 import com.example.domain.card.CardBitmapRenderer
 import com.example.domain.card.CardExportManager
 import com.example.domain.importer.StudentImportParser
+import com.example.security.TrialManager
 
 /**
  * Conteneur léger d'injection de dépendances partagé dans toute l'application
@@ -18,7 +19,8 @@ import com.example.domain.importer.StudentImportParser
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val database = ScolarIdDatabase.getInstance(appContext)
-    private val sessionManager = SessionManager(appContext)
+    val sessionManager = SessionManager(appContext)
+    val trialManager = TrialManager(appContext, sessionManager)
     val mediaStorage = MediaStorageManager(appContext)
     private val localBackupManager = LocalBackupManager(appContext)
 

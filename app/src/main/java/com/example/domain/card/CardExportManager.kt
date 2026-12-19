@@ -15,9 +15,11 @@ import com.example.data.model.StudentEntity
 import com.example.data.model.TeacherEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.security.TempFileCleaner
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -58,10 +60,9 @@ class CardExportManager(
         student: StudentEntity,
         classroomName: String
     ): File {
-        val safeMat = sanitizeFilename(student.matricule)
         return generateSingleCardPdfInternal(
             headerTitle = "${school.name} — ${student.lastName} ${student.firstName} (${student.matricule})",
-            outFileName = "carte_${safeMat}.pdf",
+            outFileName = "export_${UUID.randomUUID()}.pdf",
             renderRecto = { renderer.renderRecto(school, student, classroomName, clipRoundedCorners = false) },
             renderVerso = { renderer.renderVerso(school, student, classroomName, clipRoundedCorners = false) }
         )
@@ -72,10 +73,9 @@ class CardExportManager(
         classroomName: String,
         students: List<StudentEntity>
     ): File {
-        val safeClass = sanitizeFilename(classroomName)
         return generateCardsBatchPdfInternal(
             headerPrefix = "${school.name} • Classe : $classroomName",
-            outFileName = "cartes_classe_${safeClass}.pdf",
+            outFileName = "export_${UUID.randomUUID()}.pdf",
             totalCount = students.size,
             renderRectoAt = { index -> renderer.renderRecto(school, students[index], classroomName, clipRoundedCorners = false) },
             renderVersoAt = { index -> renderer.renderVerso(school, students[index], classroomName, clipRoundedCorners = false) }
@@ -87,9 +87,8 @@ class CardExportManager(
         student: StudentEntity,
         classroomName: String
     ): Pair<File, File> {
-        val safeMat = sanitizeFilename(student.matricule)
         return generateSinglePngsInternal(
-            baseName = safeMat,
+            baseName = "export_${UUID.randomUUID()}",
             renderRecto = { renderer.renderRecto(school, student, classroomName, clipRoundedCorners = true) },
             renderVerso = { renderer.renderVerso(school, student, classroomName, clipRoundedCorners = true) }
         )
@@ -100,9 +99,8 @@ class CardExportManager(
         classroomName: String,
         students: List<StudentEntity>
     ): File {
-        val safeClass = sanitizeFilename(classroomName)
         return generatePngZipInternal(
-            zipFileName = "cartes_png_${safeClass}.zip",
+            zipFileName = "export_${UUID.randomUUID()}.zip",
             totalCount = students.size,
             entryPrefixAt = { index -> sanitizeFilename(students[index].matricule) },
             renderRectoAt = { index -> renderer.renderRecto(school, students[index], classroomName, clipRoundedCorners = true) },
@@ -118,10 +116,9 @@ class CardExportManager(
         school: SchoolProfileEntity,
         teacher: TeacherEntity
     ): File {
-        val safeMat = sanitizeFilename(teacher.matricule)
         return generateSingleCardPdfInternal(
             headerTitle = "${school.name} — ${teacher.lastName} ${teacher.firstName} (${teacher.role} • ${teacher.matricule})",
-            outFileName = "carte_pro_${safeMat}.pdf",
+            outFileName = "export_${UUID.randomUUID()}.pdf",
             renderRecto = { renderer.renderTeacherRecto(school, teacher, clipRoundedCorners = false) },
             renderVerso = { renderer.renderTeacherVerso(school, teacher, clipRoundedCorners = false) }
         )
@@ -133,7 +130,7 @@ class CardExportManager(
     ): File {
         return generateCardsBatchPdfInternal(
             headerPrefix = "${school.name} • Personnel & Enseignants",
-            outFileName = "cartes_enseignants.pdf",
+            outFileName = "export_${UUID.randomUUID()}.pdf",
             totalCount = teachers.size,
             renderRectoAt = { index -> renderer.renderTeacherRecto(school, teachers[index], clipRoundedCorners = false) },
             renderVersoAt = { index -> renderer.renderTeacherVerso(school, teachers[index], clipRoundedCorners = false) }
@@ -144,9 +141,8 @@ class CardExportManager(
         school: SchoolProfileEntity,
         teacher: TeacherEntity
     ): Pair<File, File> {
-        val safeMat = sanitizeFilename(teacher.matricule)
         return generateSinglePngsInternal(
-            baseName = "pro_$safeMat",
+            baseName = "export_${UUID.randomUUID()}",
             renderRecto = { renderer.renderTeacherRecto(school, teacher, clipRoundedCorners = true) },
             renderVerso = { renderer.renderTeacherVerso(school, teacher, clipRoundedCorners = true) }
         )
@@ -157,7 +153,7 @@ class CardExportManager(
         teachers: List<TeacherEntity>
     ): File {
         return generatePngZipInternal(
-            zipFileName = "cartes_png_enseignants.zip",
+            zipFileName = "export_${UUID.randomUUID()}.zip",
             totalCount = teachers.size,
             entryPrefixAt = { index -> "pro_${sanitizeFilename(teachers[index].matricule)}" },
             renderRectoAt = { index -> renderer.renderTeacherRecto(school, teachers[index], clipRoundedCorners = true) },
@@ -335,11 +331,15 @@ class CardExportManager(
     }
 
     suspend fun copyFileToUri(sourceFile: File, targetUri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             context.contentResolver.openOutputStream(targetUri)?.use { out ->
                 sourceFile.inputStream().use { input -> input.copyTo(out) }
             } ?: error("Impossible d'ouvrir le fichier de destination.")
-            Unit
+            Result.success(Unit)
+        } catch (err: Exception) {
+            Result.failure(err)
+        } finally {
+            TempFileCleaner.deleteQuietly(sourceFile)
         }
     }
 

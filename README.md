@@ -52,7 +52,7 @@ Depuis **Paramètres → Google Drive (optionnel)**, vous pouvez connecter un co
 ## 3. Compiler l'APK et conserver `debug.keystore` via GitHub Actions
 
 Le dépôt contient deux workflows :
-- **`Build ScolarID Debug APK`** (`.github/workflows/build-apk.yml`) : compile automatiquement l'APK Debug à chaque `push` sur `main` ou manuellement (`workflow_dispatch`), et affiche la **SHA-1** utilisée dans le résumé de l'exécution. Aucun secret `GOOGLE_WEB_CLIENT_ID` n'est requis.
+- **`Build ScolarID Secure APK`** (`.github/workflows/build-apk.yml`) : compile automatiquement la variante `secure` (`assembleSecure`, minifiée et obfusquée avec R8) à chaque `push` sur `main` ou manuellement (`workflow_dispatch`), et affiche la **SHA-1** utilisée dans le résumé de l'exécution. Aucun secret `GOOGLE_WEB_CLIENT_ID` n'est requis.
 - **`Générer la clé de signature`** (`.github/workflows/generate-keystore.yml`) : crée un fichier `debug.keystore` fixe et affiche ses empreintes **SHA-1** et **SHA-256**.
 
 ### Fixer la clé `debug.keystore` (recommandé pour Google Drive et les mises à jour)
@@ -60,4 +60,25 @@ Le dépôt contient deux workflows :
 1. Exécutez **Générer la clé de signature** dans l'onglet **Actions** et téléchargez l'artefact **`ScolarID-debug-keystore`**.
 2. Placez `debug.keystore` directement à la racine du dépôt (il n'est pas exclu par `.gitignore`), ou encodez-le en Base64 dans le secret GitHub **`DEBUG_KEYSTORE_BASE64`**.
 3. Copiez la **SHA-1** affichée dans le résumé du workflow vers votre client OAuth **Android** dans Google Cloud Console.
-4. Dans l'exécution du workflow **Build ScolarID Debug APK**, téléchargez l'artefact **`ScolarID-debug-apk`** puis installez l'APK sur votre téléphone.
+4. Dans l'exécution du workflow **Build ScolarID Secure APK**, téléchargez l'artefact **`ScolarID-secure-apk`** puis installez l'APK sur votre téléphone.
+
+---
+
+## 4. Sécurité
+
+L'application intègre plusieurs protections destinées à préserver les données scolaires stockées sur l'appareil :
+
+- **Version compilée durcie (`secure`)** : mode non débogable, réduction et obfuscation R8/ProGuard actives, et signature constante via `debugConfig` pour permettre les mises à jour sans perte de données.
+- **Verrouillage biométrique optionnel** : désactivé par défaut, activable dans **Paramètres → Sécurité**. Utilise l'empreinte, la reconnaissance faciale ou le code de verrouillage du téléphone après **2 minutes en arrière-plan**. Sans effet si aucun verrouillage d'écran n'est défini sur l'appareil.
+- **Protection contre les captures et aperçus (`FLAG_SECURE`)** : activée par défaut pour masquer l'application dans le sélecteur de tâches récentes et bloquer les captures d'écran. Modifiable dans **Paramètres → Sécurité**.
+- **Sauvegardes ZIP chiffrées (AES-256)** : lors de l'export manuel d'une sauvegarde ZIP, un mot de passe vous est proposé (avec une option explicite « Sans mot de passe » accompagnée d'un avertissement). Les sauvegardes automatiques Google Drive peuvent également être chiffrées avec un mot de passe stocké de façon chiffrée via Android Keystore.
+- **Réseau chiffré uniquement** : le trafic HTTP en clair est désactivé (`network_security_config.xml`).
+- **Nettoyage automatique et hygiène des fichiers temporaires** : les exports et copies temporaires utilisent des noms génériques et sont supprimés au démarrage ainsi qu'après chaque export ou synchronisation.
+- **Période d'essai de 7 jours** : suivie localement dans deux emplacements indépendants (`DataStore` et `noBackupFilesDir`) avec détection du recul d'horloge (> 1 heure). Après 7 jours, l'écran de validation s'affiche sans jamais supprimer les données enregistrées. Le code de validation est vérifié par dérivation `PBKDF2WithHmacSHA1` (120 000 itérations, clé 256 bits) avec comparaison en temps constant et limitation des tentatives (blocages de 5 min, 15 min puis 60 min après chaque série de 5 erreurs).
+
+### Limites à connaître
+
+- Ces protections renforcent la confidentialité au quotidien mais ne peuvent pas garantir une résistance absolue sur un appareil compromis (rooté) ou si l'utilisateur choisit un mot de passe de sauvegarde faible ou désactive le chiffrement.
+- En cas d'oubli du mot de passe d'une sauvegarde ZIP chiffrée, son contenu ne peut pas être récupéré.
+- Si l'application est désinstallée puis réinstallée sans sauvegarde préalable, toutes les données locales sont effacées par Android.
+

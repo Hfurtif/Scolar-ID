@@ -8,11 +8,16 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.backup.BackupPasswordRequiredException
+import com.example.data.backup.BackupWrongPasswordException
 import com.example.data.drive.DriveAuthHelper
 import com.example.data.drive.DriveAuthOutcome
 import com.example.data.drive.DriveSyncCoordinator
 import com.example.data.drive.DriveSyncStatusInfo
 import com.example.data.drive.SyncExecutionResult
+import com.example.data.local.AppSecurityPreferences
+import com.example.data.local.Card3dPreferences
+import com.example.data.local.SessionManager
 import com.example.data.model.AcademicYearDefaults
 import com.example.data.model.BackupRestoreMode
 import com.example.data.model.BackupSummary
@@ -47,6 +52,11 @@ data class SchoolSetupUiState(
     val isDriveConnecting: Boolean = false,
     val pendingBackupUri: Uri? = null,
     val pendingBackupSummary: BackupSummary? = null,
+    val pendingBackupPassword: String? = null,
+    val passwordPromptUri: Uri? = null,
+    val passwordPromptError: String? = null,
+    val securityPrefs: AppSecurityPreferences = AppSecurityPreferences(),
+    val card3dPrefs: Card3dPreferences = Card3dPreferences(),
     val showReplaceConfirmDialog: Boolean = false,
     val previewBack: Boolean = false,
     val previewRectoBitmap: Bitmap? = null,
@@ -61,7 +71,8 @@ class SchoolSetupViewModel(
     private val repository: SchoolRepository,
     private val cardRenderer: CardBitmapRenderer,
     private val schoolId: String,
-    private val driveSyncCoordinator: DriveSyncCoordinator? = null
+    private val driveSyncCoordinator: DriveSyncCoordinator? = null,
+    private val sessionManager: SessionManager? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SchoolSetupUiState())
@@ -104,6 +115,66 @@ class SchoolSetupViewModel(
                 }
             }
         }
+        sessionManager?.let { sm ->
+            viewModelScope.launch {
+                sm.securityPreferences.collect { prefs ->
+                    _uiState.update { it.copy(securityPrefs = prefs) }
+                }
+            }
+            viewModelScope.launch {
+                sm.card3dPreferences.collect { prefs ->
+                    _uiState.update { it.copy(card3dPrefs = prefs) }
+                }
+            }
+        }
+    }
+
+    // --- Préférences de sécurité & Effets 3D ---
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setAppLockEnabled(enabled) }
+    }
+
+    fun setFlagSecureEnabled(enabled: Boolean) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setFlagSecureEnabled(enabled) }
+    }
+
+    fun setDriveBackupPassword(password: String?) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch {
+            sm.setDriveBackupPassword(password)
+            _uiState.update {
+                it.copy(
+                    successMessage = if (password.isNullOrEmpty()) {
+                        "Mot de passe de sauvegarde Google Drive retiré."
+                    } else {
+                        "Les prochaines sauvegardes Google Drive seront chiffrées en AES-256."
+                    }
+                )
+            }
+        }
+    }
+
+    fun setEffects3dEnabled(enabled: Boolean) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setEffects3dEnabled(enabled) }
+    }
+
+    fun setSensorTiltEnabled(enabled: Boolean) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setSensorTiltEnabled(enabled) }
+    }
+
+    fun setGlossSheenEnabled(enabled: Boolean) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setGlossSheenEnabled(enabled) }
+    }
+
+    fun setEffects3dSensitivity(value: Float) {
+        val sm = sessionManager ?: return
+        viewModelScope.launch { sm.setEffects3dSensitivity(value) }
     }
 
     fun updateProfile(transform: (SchoolProfileEntity) -> SchoolProfileEntity) {
@@ -284,15 +355,20 @@ class SchoolSetupViewModel(
         return repository.buildSuggestedBackupFileName(name)
     }
 
-    fun exportBackup(targetUri: Uri) {
+    fun exportBackup(targetUri: Uri, password: String? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBackupBusy = true, errorMessage = null, successMessage = null) }
-            repository.exportBackupToUri(schoolId, targetUri)
+            repository.exportBackupToUri(schoolId, targetUri, password = password)
                 .onSuccess {
+                    val label = if (!password.isNullOrEmpty()) {
+                        "Sauvegarde ZIP chiffrée (AES-256) exportée avec succès."
+                    } else {
+                        "Sauvegarde ZIP exportée (non chiffrée)."
+                    }
                     _uiState.update {
                         it.copy(
                             isBackupBusy = false,
-                            successMessage = "Sauvegarde ZIP exportée avec succès (données + photos)."
+                            successMessage = label
                         )
                     }
                 }
@@ -307,31 +383,75 @@ class SchoolSetupViewModel(
         }
     }
 
-    fun onBackupFilePicked(sourceUri: Uri) {
+    fun onBackupFilePicked(sourceUri: Uri, password: String? = null) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true, errorMessage = null, successMessage = null) }
-            repository.inspectBackupZip(sourceUri)
+            _uiState.update {
+                it.copy(
+                    isBackupBusy = true,
+                    errorMessage = null,
+                    successMessage = null,
+                    passwordPromptError = null
+                )
+            }
+            repository.inspectBackupZip(sourceUri, password = password)
                 .onSuccess { summary ->
                     _uiState.update {
                         it.copy(
                             isBackupBusy = false,
                             pendingBackupUri = sourceUri,
                             pendingBackupSummary = summary,
+                            pendingBackupPassword = password,
+                            passwordPromptUri = null,
+                            passwordPromptError = null,
                             showReplaceConfirmDialog = false
                         )
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isBackupBusy = false,
-                            pendingBackupUri = null,
-                            pendingBackupSummary = null,
-                            errorMessage = err.message ?: "Impossible de lire ce fichier de sauvegarde."
-                        )
+                    when (err) {
+                        is BackupPasswordRequiredException -> {
+                            _uiState.update {
+                                it.copy(
+                                    isBackupBusy = false,
+                                    passwordPromptUri = sourceUri,
+                                    passwordPromptError = null
+                                )
+                            }
+                        }
+                        is BackupWrongPasswordException -> {
+                            _uiState.update {
+                                it.copy(
+                                    isBackupBusy = false,
+                                    passwordPromptUri = sourceUri,
+                                    passwordPromptError = "Mot de passe incorrect. Veuillez réessayer."
+                                )
+                            }
+                        }
+                        else -> {
+                            _uiState.update {
+                                it.copy(
+                                    isBackupBusy = false,
+                                    pendingBackupUri = null,
+                                    pendingBackupSummary = null,
+                                    pendingBackupPassword = null,
+                                    passwordPromptUri = null,
+                                    passwordPromptError = null,
+                                    errorMessage = err.message ?: "Impossible de lire ce fichier de sauvegarde."
+                                )
+                            }
+                        }
                     }
                 }
         }
+    }
+
+    fun submitImportPassword(password: String) {
+        val uri = _uiState.value.passwordPromptUri ?: return
+        onBackupFilePicked(uri, password = password)
+    }
+
+    fun dismissImportPasswordPrompt() {
+        _uiState.update { it.copy(passwordPromptUri = null, passwordPromptError = null) }
     }
 
     fun dismissPendingBackup() {
@@ -339,6 +459,7 @@ class SchoolSetupViewModel(
             it.copy(
                 pendingBackupUri = null,
                 pendingBackupSummary = null,
+                pendingBackupPassword = null,
                 showReplaceConfirmDialog = false
             )
         }
@@ -354,6 +475,7 @@ class SchoolSetupViewModel(
 
     fun confirmRestore(mode: BackupRestoreMode) {
         val uri = _uiState.value.pendingBackupUri ?: return
+        val password = _uiState.value.pendingBackupPassword
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -363,7 +485,7 @@ class SchoolSetupViewModel(
                     successMessage = null
                 )
             }
-            repository.restoreBackupFromZip(schoolId, uri, mode)
+            repository.restoreBackupFromZip(schoolId, uri, mode, password = password)
                 .onSuccess { report ->
                     val summaryMsg = when (report.mode) {
                         BackupRestoreMode.REPLACE ->
@@ -379,6 +501,7 @@ class SchoolSetupViewModel(
                             isBackupBusy = false,
                             pendingBackupUri = null,
                             pendingBackupSummary = null,
+                            pendingBackupPassword = null,
                             successMessage = summaryMsg
                         )
                     }
@@ -389,6 +512,7 @@ class SchoolSetupViewModel(
                             isBackupBusy = false,
                             pendingBackupUri = null,
                             pendingBackupSummary = null,
+                            pendingBackupPassword = null,
                             errorMessage = err.message ?: "Erreur lors de la restauration de la sauvegarde."
                         )
                     }

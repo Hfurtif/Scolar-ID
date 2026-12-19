@@ -103,9 +103,14 @@ import com.example.data.model.CardValidityUtils
 import com.example.data.model.ClassroomEntity
 import com.example.data.model.CountryCatalog
 import com.example.data.model.TeacherAccentColorPresets
+import com.example.security.BiometricLockHelper
 import com.example.ui.components.CountryPickerDialog
 import com.example.ui.components.Cr80FlipCard
 import com.example.ui.components.ImageCropDialog
+import com.example.ui.screens.security.AppSecuritySettingsCard
+import com.example.ui.screens.security.BackupPasswordExportDialog
+import com.example.ui.screens.security.BackupPasswordPromptDialog
+import com.example.ui.screens.security.Effects3dSettingsCard
 import com.example.ui.theme.SchoolCardColorPresets
 import com.example.ui.theme.StatusError
 import com.example.ui.theme.StatusErrorContainer
@@ -133,6 +138,10 @@ fun SchoolSetupScreen(
     var showCountryDialog by remember { mutableStateOf(false) }
     var showAddClassDialog by remember { mutableStateOf(false) }
     var editingClassroom by remember { mutableStateOf<ClassroomEntity?>(null) }
+    var showExportPasswordDialog by remember { mutableStateOf(false) }
+    var showDrivePasswordDialog by remember { mutableStateOf(false) }
+    var pendingExportPassword by remember { mutableStateOf<String?>(null) }
+    val canUseDeviceLock = remember(context) { BiometricLockHelper.canAuthenticate(context) }
 
     val driveAuthLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -143,7 +152,9 @@ fun SchoolSetupScreen(
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        uri?.let { viewModel.exportBackup(it) }
+        val pwd = pendingExportPassword
+        pendingExportPassword = null
+        uri?.let { viewModel.exportBackup(it, password = pwd) }
     }
     val importBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -254,6 +265,43 @@ fun SchoolSetupScreen(
         )
     }
 
+    if (showExportPasswordDialog) {
+        BackupPasswordExportDialog(
+            onDismiss = { showExportPasswordDialog = false },
+            onConfirmPassword = { pwd ->
+                showExportPasswordDialog = false
+                pendingExportPassword = pwd
+                exportBackupLauncher.launch(viewModel.suggestedBackupFileName())
+            },
+            onProceedWithoutPassword = {
+                showExportPasswordDialog = false
+                pendingExportPassword = null
+                exportBackupLauncher.launch(viewModel.suggestedBackupFileName())
+            }
+        )
+    }
+
+    if (showDrivePasswordDialog) {
+        BackupPasswordExportDialog(
+            title = "Mot de passe Google Drive",
+            description = "Ce mot de passe sera stocké chiffré sur l'appareil (Android Keystore) et utilisé pour chiffrer en AES-256 les archives ZIP envoyées sur Google Drive.",
+            allowWithoutPassword = false,
+            onDismiss = { showDrivePasswordDialog = false },
+            onConfirmPassword = { pwd ->
+                showDrivePasswordDialog = false
+                viewModel.setDriveBackupPassword(pwd)
+            }
+        )
+    }
+
+    if (state.passwordPromptUri != null) {
+        BackupPasswordPromptDialog(
+            errorMessage = state.passwordPromptError,
+            onDismiss = viewModel::dismissImportPasswordPrompt,
+            onSubmit = viewModel::submitImportPassword
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -315,13 +363,28 @@ fun SchoolSetupScreen(
                         lastBackupAt = state.lastBackupAt,
                         isBusy = state.isBackupBusy,
                         onExportClick = {
-                            exportBackupLauncher.launch(viewModel.suggestedBackupFileName())
+                            showExportPasswordDialog = true
                         },
                         onImportClick = {
                             importBackupLauncher.launch(
                                 arrayOf("application/zip", "application/x-zip-compressed", "*/*")
                             )
                         }
+                    )
+                    AppSecuritySettingsCard(
+                        securityPrefs = state.securityPrefs,
+                        canUseDeviceLock = canUseDeviceLock,
+                        onToggleAppLock = viewModel::setAppLockEnabled,
+                        onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                        onSetDrivePasswordClick = { showDrivePasswordDialog = true },
+                        onClearDrivePasswordClick = { viewModel.setDriveBackupPassword(null) }
+                    )
+                    Effects3dSettingsCard(
+                        prefs = state.card3dPrefs,
+                        onToggleEnabled = viewModel::setEffects3dEnabled,
+                        onToggleSensorTilt = viewModel::setSensorTiltEnabled,
+                        onToggleGlossSheen = viewModel::setGlossSheenEnabled,
+                        onSensitivityChange = viewModel::setEffects3dSensitivity
                     )
                 } else {
                     Surface(

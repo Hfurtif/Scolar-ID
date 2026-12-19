@@ -169,6 +169,41 @@ fun DashboardScreen(
                 }
             }
 
+            // Bannière d'essai affichée uniquement pendant les 2 derniers jours
+            val trial = state.trialStatus
+            if (trial != null && trial.showExpiryBanner) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = StatusWarningContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_trial_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = StatusWarning,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Il reste ${trial.remainingDays} jour(s) d'essai",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = StatusWarning
+                            )
+                        }
+                    }
+                }
+            }
+
             // Bannière non bloquante proposant Google Drive (ou signalant une erreur Drive)
             if (!state.driveSyncState.isConnected) {
                 item {

@@ -102,7 +102,11 @@ class SchoolRepository(
     fun buildSuggestedBackupFileName(schoolName: String): String =
         localBackupManager.buildDefaultBackupFileName(schoolName)
 
-    suspend fun exportBackupToUri(schoolId: String, targetUri: Uri): Result<Long> {
+    suspend fun exportBackupToUri(
+        schoolId: String,
+        targetUri: Uri,
+        password: String? = null
+    ): Result<Long> {
         val profile = dao.getSchoolProfile(schoolId)
             ?: return Result.failure(IllegalStateException("Aucun profil d'établissement trouvé."))
         val classrooms = dao.getClassrooms(schoolId)
@@ -114,22 +118,27 @@ class SchoolRepository(
             profile = profile,
             classrooms = classrooms,
             students = students,
-            teachers = teachers
+            teachers = teachers,
+            password = password
         ).onSuccess { exportedAt ->
             sessionManager.setLastBackupAt(exportedAt)
         }
     }
 
-    suspend fun inspectBackupZip(sourceUri: Uri): Result<BackupSummary> =
-        localBackupManager.inspectBackupZip(sourceUri)
+    suspend fun inspectBackupZip(sourceUri: Uri, password: String? = null): Result<BackupSummary> =
+        localBackupManager.inspectBackupZip(sourceUri, password = password)
 
     suspend fun restoreBackupFromZip(
         schoolId: String,
         sourceUri: Uri,
-        mode: BackupRestoreMode
+        mode: BackupRestoreMode,
+        password: String? = null
     ): Result<BackupRestoreResult> {
-        val extracted = localBackupManager.extractBackupZip(sourceUri, targetSchoolId = schoolId)
-            .getOrElse { return Result.failure(it) }
+        val extracted = localBackupManager.extractBackupZip(
+            sourceUri = sourceUri,
+            targetSchoolId = schoolId,
+            password = password
+        ).getOrElse { return Result.failure(it) }
 
         return try {
             val data = extracted.data

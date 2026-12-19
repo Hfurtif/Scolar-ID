@@ -23,8 +23,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import com.example.security.TempFileCleaner
 import java.text.Normalizer
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 sealed class SyncExecutionResult {
@@ -201,15 +203,17 @@ class DriveSyncCoordinator(
                 // 1. Dossier « Sauvegarde » : ZIP complet (données + logo + signature + photos), écrasé à chaque mise à jour
                 val safeSchool = sanitizeFileSegment(profile.name).ifBlank { "Ecole" }
                 val zipFileName = "ScolarID_Sauvegarde_${safeSchool}.zip"
-                val tempZip = File(context.cacheDir, "drive_sync_backup_${schoolId}.zip")
+                val tempZip = File(context.cacheDir, "drive_sync_${UUID.randomUUID()}.zip")
                 tempFilesToDelete.add(tempZip)
+                val backupPassword = sessionManager.getDriveBackupPasswordDecrypted()
 
                 localBackupManager.exportBackupToFile(
                     targetFile = tempZip,
                     profile = profile,
                     classrooms = classrooms,
                     students = students,
-                    teachers = teachers
+                    teachers = teachers,
+                    password = backupPassword
                 ).getOrThrow()
 
                 val existingBackupFiles = driveClient.listChildren(accessToken, folders.backupFolderId).getOrThrow()
@@ -326,7 +330,7 @@ class DriveSyncCoordinator(
                 }
             } finally {
                 tempFilesToDelete.forEach { file ->
-                    runCatching { file.delete() }
+                    TempFileCleaner.deleteQuietly(file)
                 }
             }
         }

@@ -8,6 +8,8 @@ import com.example.data.model.ClassroomSummary
 import com.example.data.model.DashboardStats
 import com.example.data.model.SchoolProfileEntity
 import com.example.data.repository.SchoolRepository
+import com.example.security.TrialManager
+import com.example.security.TrialStatus
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -19,26 +21,30 @@ data class DashboardUiState(
     val stats: DashboardStats = DashboardStats(),
     val classSummaries: List<ClassroomSummary> = emptyList(),
     val driveSyncState: DriveSyncStatusInfo = DriveSyncStatusInfo(),
+    val trialStatus: TrialStatus? = null,
     val isLoading: Boolean = true
 )
 
 class DashboardViewModel(
     repository: SchoolRepository,
     schoolId: String,
-    driveSyncCoordinator: DriveSyncCoordinator? = null
+    driveSyncCoordinator: DriveSyncCoordinator? = null,
+    trialManager: TrialManager? = null
 ) : ViewModel() {
 
     val uiState: StateFlow<DashboardUiState> = combine(
         repository.observeSchoolProfile(schoolId),
         repository.observeDashboardStats(schoolId),
         repository.observeClassroomSummaries(schoolId),
-        driveSyncCoordinator?.driveSyncState ?: flowOf(DriveSyncStatusInfo())
-    ) { profile, stats, summaries, driveState ->
+        driveSyncCoordinator?.driveSyncState ?: flowOf(DriveSyncStatusInfo()),
+        trialManager?.status ?: flowOf<TrialStatus?>(null)
+    ) { profile, stats, summaries, driveState, trialStatus ->
         DashboardUiState(
             profile = profile,
             stats = stats,
             classSummaries = summaries,
             driveSyncState = driveState,
+            trialStatus = trialStatus,
             isLoading = false
         )
     }.stateIn(

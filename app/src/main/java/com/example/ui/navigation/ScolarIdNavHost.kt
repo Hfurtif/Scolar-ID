@@ -48,7 +48,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.runtime.CompositionLocalProvider
+import com.example.data.local.Card3dPreferences
 import com.example.di.AppContainer
+import com.example.ui.components.LocalCard3dPreferences
 import com.example.ui.screens.cards.ClassCardsScreen
 import com.example.ui.screens.cards.ClassCardsViewModel
 import com.example.ui.screens.classes.ClassesScreen
@@ -107,19 +110,23 @@ private val topLevelDestinations = listOf(
 @Composable
 fun ScolarIdRoot(container: AppContainer) {
     var resolvedSchoolId by remember { mutableStateOf<String?>(null) }
+    val card3dPrefs by container.sessionManager.card3dPreferences
+        .collectAsStateWithLifecycle(initialValue = Card3dPreferences())
 
     LaunchedEffect(Unit) {
         resolvedSchoolId = container.repository.ensureActiveLocalSchool()
     }
 
-    val schoolId = resolvedSchoolId
-    if (schoolId == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-    } else {
-        key(schoolId) {
-            LocalSchoolSessionHost(container = container, schoolId = schoolId)
+    CompositionLocalProvider(LocalCard3dPreferences provides card3dPrefs) {
+        val schoolId = resolvedSchoolId
+        if (schoolId == null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            key(schoolId) {
+                LocalSchoolSessionHost(container = container, schoolId = schoolId)
+            }
         }
     }
 }
@@ -148,7 +155,8 @@ private fun LocalSchoolSessionHost(
                         repository = container.repository,
                         cardRenderer = container.cardRenderer,
                         schoolId = schoolId,
-                        driveSyncCoordinator = container.driveSyncCoordinator
+                        driveSyncCoordinator = container.driveSyncCoordinator,
+                        sessionManager = container.sessionManager
                     )
                 }
             }
@@ -257,7 +265,8 @@ private fun MainAppShell(
                                     DashboardViewModel(
                                         repository = container.repository,
                                         schoolId = schoolId,
-                                        driveSyncCoordinator = container.driveSyncCoordinator
+                                        driveSyncCoordinator = container.driveSyncCoordinator,
+                                        trialManager = container.trialManager
                                     )
                                 }
                             }
@@ -324,7 +333,8 @@ private fun MainAppShell(
                                         repository = container.repository,
                                         cardRenderer = container.cardRenderer,
                                         schoolId = schoolId,
-                                        driveSyncCoordinator = container.driveSyncCoordinator
+                                        driveSyncCoordinator = container.driveSyncCoordinator,
+                                        sessionManager = container.sessionManager
                                     )
                                 }
                             }
